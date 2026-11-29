@@ -1985,11 +1985,11 @@ async def test_unverified_food_blocked_by_bundle_then_served_after_verify(
 
     sid = await _make_session(client, child_headers, user.id)
     monkeypatch.setattr(meal_ai, "lookup_food", _fake_lookup(ARTIK_LOOKUP))
-    _stub_llm(monkeypatch, _ai_json(requestedFoodName="אצות וואקמה",
+    _stub_llm(monkeypatch, _ai_json(requestedFoodName="קינון",
                                     explanationKey="adapted"))
     resp = await client.post(
         f"/api/meals/{user.id}/assistant/messages",
-        json={"session_id": sid, "message": "בא לי אצות וואקמה"},
+        json={"session_id": sid, "message": "בא לי קינון"},
         headers=child_headers)
     assert resp.status_code == 200, resp.text
     body = resp.json()
