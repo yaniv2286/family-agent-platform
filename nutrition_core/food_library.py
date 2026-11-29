@@ -24,8 +24,10 @@ NUTRIENT_KEYS = ("kcal", "protein_g", "carbs_g", "fat_g", "fiber_g",
 
 def _r(name_he: str, kind: str, prep: str, allergens: str,
        kcal, protein, carbs, fat, fiber, sugar, sat_fat, sodium, chol,
-       aliases: str = "") -> dict:
-    """One library row. Numeric values are per 100 g; None marks unknown."""
+       aliases: str = "", unit_name: Optional[str] = None,
+       unit_g=None) -> dict:
+    """One library row. Numeric values are per 100 g; None marks unknown.
+    unit_name/unit_g describe one typical household unit (פרוסה/יחידה/כף)."""
     return {
         "name_he": name_he,
         "kind": kind,
@@ -35,6 +37,8 @@ def _r(name_he: str, kind: str, prep: str, allergens: str,
             _s(kcal), _s(protein), _s(carbs), _s(fat), _s(fiber),
             _s(sugar), _s(sat_fat), _s(sodium), _s(chol)])),
         "aliases": [name_he] + [a.strip() for a in aliases.split(";") if a.strip()],
+        "unit_name_he": unit_name,
+        "unit_g": _s(unit_g),
     }
 
 
@@ -295,7 +299,7 @@ ROWS: List[dict] = [
     _r("בייגל", "bread", "ready", "gluten", 275, 10, 53, 1.7, 2.3, 6, 0.4, 500, 0,
        "בייגל;ביגל;bagel"),
     _r("טורטיה חיטה", "bread", "ready", "gluten", 310, 8, 50, 8, 3, 2, 2, 600, 0,
-       "טורטיה;tortilla;לאפה;לאפאש"),
+       "טורטיה;tortilla;לאפאש"),
     _r("מצה", "bread", "ready", "gluten", 395, 10, 82, 1.5, 3, 0.5, 0.3, 5, 0,
        "מצה;מצה רגילה;matza;matzo"),
     _r("מצה מלאה", "bread", "ready", "gluten", 360, 12, 70, 2.5, 9, 1, 0.5, 10, 0,
@@ -411,7 +415,7 @@ ROWS: List[dict] = [
     _r("עדשים כתומות מבושלות", "legume", "cooked", "", 116, 9, 20, 0.4, 7.9, 1.8, 0.1, 2, 0,
        "עדשים כתומות;עדשים;lentils;red lentils;cooked lentils"),
     _r("עדשים ירוקות מבושלות", "legume", "cooked", "", 116, 9, 20, 0.4, 7.9, 1.8, 0.1, 2, 0,
-       "עדשים ירוקות;עדשים שחורות;green lentils"),
+       "עדשים ירוקות;green lentils"),
     _r("שעועית לבנה מבושלת", "legume", "cooked", "", 139, 9.7, 25, 0.4, 6.3, 0.3, 0.1, 6, 0,
        "שעועית לבנה;white beans;cannellini beans;שעועית בושלת"),
     _r("שעועית אדומה מבושלת", "legume", "cooked", "", 127, 8.7, 22.8, 0.5, 6.4, 0.3, 0.1, 2, 0,
@@ -515,7 +519,7 @@ ROWS: List[dict] = [
     _r("דלעת", "vegetable", "raw", "", 26, 1, 6.5, 0.1, 0.5, 2.8, 0.1, 1, 0,
        "דלעת;pumpkin"),
     _r("דלורית", "vegetable", "cooked", "", 45, 1, 11.7, 0.1, 2, 2.2, 0, 4, 0,
-       "דלעת ערמונים;butternut squash;דלורית צלויה"),
+       "דלעת ערמונים;דלורית צלויה"),
     _r("תירס (גרעינים)", "vegetable", "cooked", "", 96, 3.4, 21, 1.5, 2.4, 4.5, 0.3, 1, 0,
        "תירס;corn;corn kernels;קורן"),
     _r("קולרבי", "vegetable", "raw", "", 27, 1.7, 6.2, 0.1, 3.6, 2.6, 0, 20, 0,
@@ -1197,20 +1201,91 @@ def _kosher_class(row: dict) -> Optional[str]:
     return "parve" if allergens is not None else None
 
 
-LIBRARY_FOODS: Dict[str, dict] = {}
-for _i, _row in enumerate(ROWS, 1):
-    _fid = f"f_lib_{_i:03d}"
-    LIBRARY_FOODS[_fid] = {
-        "food_version_id": _fid,
-        "name_he": _row["name_he"],
-        "kind": _row["kind"],
-        "preparation_state": _row["preparation_state"],
+# Typical household units for curated rows that predate the unit columns.
+# name_he -> (unit name, grams). Applied only when the row itself has no
+# explicit unit_name. Discrete items get יחידה/פרוסה; pourables get כף/כוס.
+UNIT_DEFAULTS: Dict[str, tuple] = {
+    "פיתה לבנה": ("יחידה", "60"), "פיתה מלאה": ("יחידה", "60"),
+    "לחם פרוס לבן": ("פרוסה", "30"), "לחם פרוס מלא": ("פרוסה", "30"),
+    "לחם קל (לייט)": ("פרוסה", "25"), "לחם שחור / דגנים": ("פרוסה", "35"),
+    "לחם שיפון": ("פרוסה", "35"), "באגט": ("פרוסה", "30"),
+    "צ'באטה": ("פרוסה", "40"), "חלה": ("פרוסה", "40"),
+    "בייגל": ("יחידה", "95"), "טורטיה חיטה": ("יחידה", "65"),
+    "מצה": ("ריבוע", "30"), "מצה מלאה": ("ריבוע", "30"),
+    "קרקר": ("יחידה", "8"), "פתיבר": ("יחידה", "12"),
+    "פריכיות אורז": ("יחידה", "9"), "לחמנייה": ("יחידה", "55"),
+    "לחמניית המבורגר": ("יחידה", "60"), "מאפין אנגלי": ("יחידה", "60"),
+    "קרואסון": ("יחידה", "60"), "בורקס גבינה": ("יחידה", "100"),
+    "בורקס תפוחי אדמה": ("יחידה", "100"), "מלאווח": ("יחידה", "100"),
+    "ג'חנון": ("יחידה", "80"), "פנקייק": ("יחידה", "60"),
+    "וופל": ("יחידה", "45"), "בלינצ'ס גבינה": ("יחידה", "75"),
+    "קוקי ביסקוויט": ("יחידה", "8"), "טוסט פרוס": ("פרוסה", "28"),
+    "חלב 3%": ("כוס", "240"), "חלב 1%": ("כוס", "240"),
+    "חלב סויה": ("כוס", "240"), "חלב שקדים": ("כוס", "240"),
+    "חלב שיבולת שועל": ("כוס", "240"), "שוקו": ("כוס", "200"),
+    "יוגורט לבן 1.5%": ("מיכל", "150"), "יוגורט לבן 3%": ("מיכל", "150"),
+    "יוגורט יווני 0%": ("מיכל", "200"), "יוגורט יווני 5%": ("מיכל", "200"),
+    "יוגורט יווני 10%": ("מיכל", "200"), "יוגורט פרי": ("מיכל", "150"),
+    "קוטג׳ 0%": ("מיכל", "250"), "קוטג׳ 3%": ("מיכל", "250"),
+    "קוטג׳ 5%": ("מיכל", "250"), "קוטג׳ 9%": ("מיכל", "250"),
+    "גבינה לבנה 0%": ("כף", "25"), "גבינה לבנה 5%": ("כף", "25"),
+    "גבינה לבנה 9%": ("כף", "25"),
+    "שמנת חמה 15%": ("כף", "15"), "שמנת מתוקה 32%": ("כף", "15"),
+    "חמאה": ("כף", "14"),
+    "גבינה צהובה 28%": ("פרוסה", "20"), "גבינה צהובה 9%": ("פרוסה", "20"),
+    "גבינה צהובה 22%": ("פרוסה", "20"), "מוצרלה": ("פרוסה", "20"),
+    "מוצרלה דלה": ("פרוסה", "20"), "פטה בולגרית 16%": ("קובייה", "30"),
+    "בולגרית 5%": ("קובייה", "30"), "פרמזן": ("כף מגורדת", "8"),
+    "ריקוטה": ("כף", "25"), "לבנה (ממרח)": ("כף", "20"),
+    "חלאומי": ("פרוסה", "25"), "ברי": ("פרוסה", "30"),
+    "גבינת שמנת": ("כף", "28"), "גבינת קוטג׳ ממרח": ("כף", "25"),
+    "ביצה קשה": ("יחידה", "55"),
+    "שניצל עוף מטוגן": ("יחידה", "100"), "קציצות עוף": ("יחידה", "60"),
+    "המבורגר בקר צלוי": ("יחידה", "110"), "נקניק בקר": ("יחידה", "45"),
+    "נקניקיית הודו": ("יחידה", "50"), "פסטרמה הודו": ("פרוסה", "15"),
+    "חזה עוף מעושן": ("פרוסה", "20"), "חזה הודו צלוי": ("פרוסה", "25"),
+    "סלמון טרי": ("פילה", "150"),
+    "טחינה גולמית": ("כף", "15"), "חמאת בוטנים": ("כף", "16"),
+    "דבש": ("כף", "21"), "מיונז": ("כף", "14"),
+    "קטשופ": ("כף", "17"), "חרדל": ("כף", "11"),
+    "שמן זית": ("כף", "14"), "שמן קנולה": ("כף", "14"),
+    "אבוקדו": ("חצי", "100"), "בננה": ("יחידה", "118"),
+    "תפוח": ("יחידה", "180"), "תפוז": ("יחידה", "130"),
+    "מלפפון": ("יחידה", "100"), "עגבנייה": ("יחידה", "120"),
+    "גזר": ("יחידה", "60"), "תפוח אדמה": ("יחידה", "170"),
+    "בטטה": ("יחידה", "130"),
+}
+
+
+def _entry(fid: str, row: dict) -> dict:
+    uname, ug = row.get("unit_name_he"), row.get("unit_g")
+    if uname is None and row["name_he"] in UNIT_DEFAULTS:
+        uname, ug = UNIT_DEFAULTS[row["name_he"]]
+    return {
+        "food_version_id": fid,
+        "name_he": row["name_he"],
+        "kind": row["kind"],
+        "preparation_state": row["preparation_state"],
         "basis_g": "100",
-        "nutrients": _row["nutrients"],
-        "allergens": _row["allergens"],
-        "attributes": _derive_attributes(_row),
-        "kosher_evidence": _kosher_class(_row),
+        "unit_name_he": uname,
+        "unit_g": ug,
+        "nutrients": row["nutrients"],
+        "allergens": row["allergens"],
+        "attributes": _derive_attributes(row),
+        "kosher_evidence": _kosher_class(row),
         "status": "approved",
-        "aliases": _row["aliases"],
+        "aliases": row["aliases"],
         "evidence": "reference-data",
     }
+
+
+LIBRARY_FOODS: Dict[str, dict] = {}
+for _i, _row in enumerate(ROWS, 1):
+    LIBRARY_FOODS[f"f_lib_{_i:03d}"] = _entry(f"f_lib_{_i:03d}", _row)
+
+# Extended catalog (Israeli products incl. brands/niche) lives in its own
+# module so ROWS never needs mid-list inserts - ids would shift.
+from .food_library_ext import ROWS_EXT  # noqa: E402
+
+for _i, _row in enumerate(ROWS_EXT, 1):
+    LIBRARY_FOODS[f"f_xlib_{_i:04d}"] = _entry(f"f_xlib_{_i:04d}", _row)

@@ -148,6 +148,8 @@ async def _catalog_source(db: AsyncSession) -> CatalogSource:
         foods[row.id] = {
             "food_version_id": row.id, "name_he": row.name_he, "kind": row.kind,
             "preparation_state": row.preparation_state, "basis_g": row.basis_g,
+            "unit_name_he": getattr(row, "unit_name_he", None),
+            "unit_g": getattr(row, "unit_g", None),
             "nutrients": _loads(row.nutrients_json, {}),
             "allergens": _loads(row.allergens_json, []),
             "attributes": _loads(getattr(row, "attributes_json", "[]") or "[]", []),

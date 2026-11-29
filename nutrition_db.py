@@ -368,6 +368,10 @@ class MealFoodVersion(NutritionBase):
     kind = Column(String, nullable=False, default="generic")
     preparation_state = Column(String, nullable=False, default="raw")
     basis_g = Column(String, nullable=False, default="100")
+    # typical household unit: "פרוסה"/"יחידה"/"כף" + its weight in grams.
+    # NULL = no discrete unit (bulk items weighed directly).
+    unit_name_he = Column(String, nullable=True)
+    unit_g = Column(String, nullable=True)
     nutrients_json = Column(Text, nullable=False)
     allergens_json = Column(Text, nullable=False, default="[]")
     kosher_evidence = Column(String, nullable=False, default="unknown")
@@ -564,16 +568,17 @@ async def _seed_library(conn) -> None:
         await conn.execute(
             text(
                 "INSERT INTO meal_food_versions (id, food_id, name_he, kind, preparation_state,"
-                " basis_g, nutrients_json, allergens_json, attributes_json, kosher_evidence,"
-                " status, aliases_json, evidence, source, verified, created_at)"
-                " VALUES (:id, :food_id, :name_he, :kind, :prep, :basis, :nutrients,"
-                " :allergens, :attributes, :kosher, :status, :aliases, :evidence,"
+                " basis_g, unit_name_he, unit_g, nutrients_json, allergens_json, attributes_json,"
+                " kosher_evidence, status, aliases_json, evidence, source, verified, created_at)"
+                " VALUES (:id, :food_id, :name_he, :kind, :prep, :basis, :unit_name, :unit_g,"
+                " :nutrients, :allergens, :attributes, :kosher, :status, :aliases, :evidence,"
                 " :source, :verified, :created_at)"
             ),
             {
                 "id": food["food_version_id"], "food_id": food["food_version_id"],
                 "name_he": food["name_he"], "kind": food["kind"],
                 "prep": food["preparation_state"], "basis": food["basis_g"],
+                "unit_name": food.get("unit_name_he"), "unit_g": food.get("unit_g"),
                 "nutrients": json.dumps(food["nutrients"], ensure_ascii=False),
                 "allergens": json.dumps(food["allergens"], ensure_ascii=False),
                 "attributes": json.dumps(food.get("attributes") or [], ensure_ascii=False),
@@ -603,6 +608,8 @@ async def _ensure_columns(conn) -> None:
         ("meal_food_versions", "source", "VARCHAR NOT NULL DEFAULT 'catalog'"),
         ("meal_food_versions", "verified", "INTEGER NOT NULL DEFAULT 1"),
         ("meal_food_versions", "attributes_json", "TEXT NOT NULL DEFAULT '[]'"),
+        ("meal_food_versions", "unit_name_he", "VARCHAR"),
+        ("meal_food_versions", "unit_g", "VARCHAR"),
     ]
     if IS_POSTGRES:
         for table, col, coltype in new_columns:
@@ -652,6 +659,35 @@ async def _upgrade_fixture_nutrients(conn) -> None:
         )
 
 
+async def _upgrade_library_units(conn) -> None:
+    """Backfill unit_name_he/unit_g on already-seeded library rows.
+
+    The additive seed never touches existing rows, so rows that predate the
+    unit columns would stay NULL forever. Units are descriptive metadata
+    (household measure), not nutrient data, so updating them in place is
+    safe: the row's identity and nutrient values are untouched."""
+    from nutrition_core import food_library
+
+    wanted = {f["food_version_id"]: (f.get("unit_name_he"), f.get("unit_g"))
+              for f in food_library.LIBRARY_FOODS.values()}
+    rows = (await conn.execute(text(
+        "SELECT id, unit_name_he, unit_g FROM meal_food_versions"
+    ))).fetchall()
+    changed = False
+    for rid, uname, ug in rows:
+        if rid in wanted and (uname, ug) != wanted[rid]:
+            await conn.execute(
+                text("UPDATE meal_food_versions SET unit_name_he = :un, unit_g = :ug"
+                     " WHERE id = :id"),
+                {"un": wanted[rid][0], "ug": wanted[rid][1], "id": rid},
+            )
+            changed = True
+    if changed:
+        await conn.execute(
+            text("UPDATE meal_catalog_state SET catalog_epoch = catalog_epoch + 1 WHERE id = 1")
+        )
+
+
 async def init_nutrition_db() -> None:
     """Create schema + seed catalog; on PostgreSQL also apply forced RLS.
 
@@ -667,6 +703,7 @@ async def init_nutrition_db() -> None:
                 await _seed_catalog(conn)
                 await _seed_library(conn)
                 await _upgrade_fixture_nutrients(conn)
+                await _upgrade_library_units(conn)
         finally:
             await admin_engine.dispose()
     else:
@@ -678,6 +715,7 @@ async def init_nutrition_db() -> None:
             await _seed_catalog(conn)
             await _seed_library(conn)
             await _upgrade_fixture_nutrients(conn)
+            await _upgrade_library_units(conn)
 
 
 async def bind_rls_actor(db, user_id: Optional[int]) -> None:
