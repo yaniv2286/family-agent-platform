@@ -23,6 +23,7 @@ Confirmed profile shape (profile_json, whole-profile replace):
   preparation_defaults: optional {max_total_minutes, equipment}
 """
 import asyncio
+import itertools
 from decimal import Decimal
 import json
 import re
@@ -493,6 +494,11 @@ class EatingEventCreate(BaseModel):
 class CorrectionCreate(BaseModel):
     items: List[EatingItem]
     nutrition_date: Optional[str] = None
+
+
+class TextParseRequest(BaseModel):
+    text: str = Field(min_length=1, max_length=500)
+    use_llm: bool = True
 
 
 class HealthIntentCreate(BaseModel):
@@ -2459,3 +2465,276 @@ async def transcribe_voice(request: Request, file: UploadFile = File(...),
         if match["status"] != "none":
             suggestions.append({"text": segment, **match})
     return {"transcript": text, "suggestions": suggestions}
+
+
+# ---------------------------------------------------------------------------
+# free-text log: "מה אכלת?" -> parsed suggestions. NEVER an eating event.
+# ---------------------------------------------------------------------------
+_HEB_NUM_WORDS = {"אחד": 1, "אחת": 1, "שני": 2, "שתי": 2, "שניים": 2, "שתיים": 2,
+                  "שלוש": 3, "שלושה": 3, "ארבע": 4, "ארבעה": 4, "חמש": 5, "חמישה": 5,
+                  "שש": 6, "ששה": 6, "שבע": 7, "שמונה": 8, "תשע": 9, "עשר": 10,
+                  "חצי": 0.5, "רבע": 0.25}
+_HEB_UNIT_WORDS = {"פרוסה": "פרוסה", "פרוסות": "פרוסה", "יחידה": "יחידה", "יחידות": "יחידה",
+                   "יח'": "יחידה", "כף": "כף", "כפות": "כף", "כפית": "כפית", "כפיות": "כפית",
+                   "כוס": "כוס", "כוסות": "כוס", "קובייה": "קובייה", "קוביות": "קובייה",
+                   "מיכל": "מיכל", "מיכלים": "מיכל", "דף": "דף", "דפים": "דף",
+                   "מנה": "מנה", "מנות": "מנה", "חבילה": "חבילה", "חבילות": "חבילה"}
+_LEADING_FILLER = re.compile(
+    r"^(?:ארוחת\s+(?:בוקר|צהריים|ערב|שבת|בין)|לארוחת\s+(?:בוקר|צהריים|ערב|שבת))"
+    r"[:：,.\-]?\s*|^(?:אכלתי|שתיתי|אכלנו|שתינו|אכל|אכלו|את|אתם|עם|וגם|גם|ובנוסף|ועוד|הייתה|של|ו)\s+")
+
+
+def _strip_fillers(part: str) -> str:
+    prev = None
+    while prev != part:
+        prev = part
+        part = _LEADING_FILLER.sub("", part).strip()
+    return part
+
+
+def _parse_text_segments(text: str) -> List[dict]:
+    """Split a free meal report into {food_text, qty_count, qty_unit, qty_g}
+    segments. Deterministic — no guessing on the food name itself."""
+    segs = []
+    # Split on punctuation and "עם" only — never bare "ו" (would break
+    # "יין ורוד"). Conjunctions are split in parse_meal_text after a
+    # whole-segment match attempt fails.
+    raw_parts = re.split(r"[,،.;]|(?:\s+עם\s+)", text or "")
+    for part in raw_parts:
+        part = part.strip()
+        if not part:
+            continue
+        part = _strip_fillers(part)
+        if not part:
+            continue
+        part, qty_g, qty_count, qty_unit = _extract_qty(part)
+        part = _strip_fillers(part)  # "מנה של X" leaves "של X"
+        if part:
+            segs.append({"food_text": part, "qty_g": qty_g, "qty_count": qty_count, "qty_unit": qty_unit})
+    return segs
+
+
+def _extract_qty(part: str):
+    """Pull a leading quantity off a segment. Returns (rest, g, count, unit)."""
+    # "200 גרם עוף" / "100 ג' חמאה"
+    m = re.match(r"^(\d+(?:[.,]\d+)?)\s*(גרם|גר|גר\.|ג|ג'|g)\b\s*(.*)$", part)
+    if m:
+        return m.group(3).strip(), float(m.group(1).replace(",", ".")), None, None
+    # "2 פרוסות לחם" / "3 כפות טחינה"
+    m = re.match(r"^(\d+(?:[.,]\d+)?)\s*([\w'\"]+)\s*(.*)$", part)
+    if m and m.group(2) in _HEB_UNIT_WORDS:
+        return m.group(3).strip(), None, float(m.group(1).replace(",", ".")), _HEB_UNIT_WORDS[m.group(2)]
+    if m:
+        # bare number before a food name: count hint, unit resolved later.
+        # Keep the second token in the name - "3 ביצים" -> name "ביצים", not "".
+        rest = (m.group(2) + " " + m.group(3)).strip()
+        return rest, None, float(m.group(1).replace(",", ".")), None
+    # "שתי פרוסות לחם" / "חצי כוס אורז"
+    word_m = re.match(r"^([\w'\"]+)\s+(כף|כפות|כפית|כפיות|כוס|כוסות|פרוסה|פרוסות|יחידה|יחידות|מיכל|מיכלים|קובייה|קוביות|דף|דפים|מנה|מנות|חבילה|חבילות)\s*(.*)$", part)
+    if word_m and _HEB_NUM_WORDS.get(word_m.group(1)) is not None:
+        return word_m.group(3).strip(), None, _HEB_NUM_WORDS[word_m.group(1)], _HEB_UNIT_WORDS[word_m.group(2)]
+    # "כף טחינה" / "כוס אורז" — unit word alone implies count 1
+    unit_m = re.match(r"^([\w'\"]+)\s+(.*)$", part)
+    if unit_m and unit_m.group(1) in _HEB_UNIT_WORDS:
+        return unit_m.group(2).strip(), None, 1.0, _HEB_UNIT_WORDS[unit_m.group(1)]
+    if unit_m and _HEB_NUM_WORDS.get(unit_m.group(1)) is not None:
+        # "חצי פיתה" / "שתי ביצים"
+        return unit_m.group(2).strip(), None, _HEB_NUM_WORDS[unit_m.group(1)], None
+    # Trailing quantity: "סלמון צלוי 150 גרם" / "טוסט גבינה 2"
+    tail_g = re.match(r"^(.*?)\s+(\d+(?:[.,]\d+)?)\s*(?:גרם|גר\.?|ג'|g)$", part)
+    if tail_g and tail_g.group(1).strip():
+        return tail_g.group(1).strip(), float(tail_g.group(2).replace(",", ".")), None, None
+    tail_n = re.match(r"^(.*?)\s+(\d+)$", part)
+    if tail_n and tail_n.group(1).strip():
+        return tail_n.group(1).strip(), None, float(tail_n.group(2)), None
+    return part, None, None, None
+
+
+def _resolve_segment_qty(seg: dict, food: Optional[dict]) -> Optional[str]:
+    """Best-effort grams for a parsed segment, given the matched food's
+    unit info. None = let the UI prefill a default."""
+    if seg["qty_g"] is not None:
+        return str(seg["qty_g"])
+    if seg["qty_count"] is None:
+        return None
+    if food and food.get("unit_g"):
+        unit = food.get("unit_name_he") or ""
+        if seg["qty_unit"] is None or seg["qty_unit"] == unit or \
+                (seg["qty_unit"] == "יחידה" and unit in ("יחידה", "פרוסה", "מיכל", "קובייה", "דף", "חבילה")):
+            return str(round(seg["qty_count"] * float(food["unit_g"])))
+        if seg["qty_unit"] in ("כף", "כפית"):
+            unit_guess = {"כף": 15.0, "כפית": 5.0}[seg["qty_unit"]]
+            return str(round(seg["qty_count"] * unit_guess))
+    if seg["qty_unit"] in ("כף", "כפית"):
+        return str(round(seg["qty_count"] * {"כף": 15.0, "כפית": 5.0}[seg["qty_unit"]]))
+    if seg["qty_unit"] == "כוס":
+        return str(round(seg["qty_count"] * 240))
+    return None
+
+
+def _split_cover(src: CatalogSource, text: str, inh_count, inh_unit, depth: int):
+    """Cover `text` with catalog-matched sub-segments by splitting on Hebrew
+    conjunctions ("A וB", "A בB"). Returns a list of sub-segs or None when the
+    text cannot be fully covered — so multi-word names like "יין ורוד" are
+    never split. `inh_*` carry a quantity spoken before the whole segment
+    (e.g. "כפית דבש ביוגורט" -> כפית attaches to the first fragment)."""
+    if src.match_food_text(text)["status"] != "none":
+        return [{"food_text": text, "qty_g": None, "qty_count": inh_count, "qty_unit": inh_unit}]
+    if depth >= 2:
+        return None
+    for conj in (r"\s+ו", r"\s+ב"):
+        parts = re.split(conj, text)
+        if len(parts) <= 1:
+            continue
+        out = []
+        ok = True
+        for i, p in enumerate(parts):
+            p = _strip_fillers(p.strip())
+            rest, g, c, u = _extract_qty(p)
+            rest = _strip_fillers(rest)
+            if not rest:
+                ok = False
+                break
+            ic = c if c is not None else (inh_count if i == 0 else None)
+            iu = u if u is not None else (inh_unit if i == 0 else None)
+            if src.match_food_text(rest)["status"] != "none":
+                out.append({"food_text": rest, "qty_g": g, "qty_count": ic, "qty_unit": iu})
+            else:
+                deeper = _split_cover(src, rest, ic, iu, depth + 1)
+                if deeper is None:
+                    ok = False
+                    break
+                out.extend(deeper)
+        if ok and out:
+            return out
+    return None
+
+
+async def _llm_parse_meal_text(text: str, src: CatalogSource) -> Optional[List[dict]]:
+    """LLM pass: extract (food name, grams) pairs from free Hebrew text.
+    Returns [{"name": str, "grams": float|None}] or None on any failure —
+    the caller's deterministic segments remain as fallback."""
+    system_prompt = (
+        "Extract the foods the user ate from the Hebrew sentence. Reply with a "
+        "single JSON object, no prose: {\"items\": [{\"name\": \"<food name in "
+        "Hebrew, as written on a supermarket label>\", \"grams\": <number or "
+        "null>}]}. Rules: split combined foods into separate items; put an "
+        "estimated weight in grams only when the text implies an amount "
+        "(numbers, units like פרוסה/כף/כוס, or an obvious portion), otherwise "
+        "null; do not invent foods the user did not mention."
+    )
+    try:
+        from tutors import call_llm
+        raw = await asyncio.wait_for(
+            call_llm(system_prompt, [{"role": "user", "content": text}],
+                     max_tokens=1200),
+            timeout=20)
+    except Exception:
+        return None
+    if not raw:
+        return None
+    m = re.search(r"\{.*\}", raw, re.DOTALL)
+    try:
+        data = json.loads(m.group(0) if m else raw)
+    except Exception:
+        return None
+    items = data.get("items")
+    if not isinstance(items, list):
+        return None
+    out = []
+    for it in items:
+        if not isinstance(it, dict) or not it.get("name"):
+            continue
+        grams = it.get("grams")
+        try:
+            grams = float(grams) if grams is not None else None
+        except (TypeError, ValueError):
+            grams = None
+        out.append({"name": str(it["name"]).strip(), "grams": grams})
+    return out or None
+
+
+@router.post("/{user_id}/parse-text")
+async def parse_meal_text(request: Request, user_id: int, data: TextParseRequest,
+                          db: AsyncSession = Depends(get_nutrition_db)):
+    """Free-text 'מה אכלת?' -> suggested items with quantities.
+    Returns suggestions only; the client confirms, then logs via eating-events."""
+    _require_member(request)
+    src = await _catalog_source(db)
+    segments = _parse_text_segments(data.text)
+    # Second pass: a segment that didn't match as a whole may be "A וB" —
+    # split on Hebrew conjunction only then (keeps "יין ורוד" intact).
+    suggestions = []
+    unmatched_text = []
+    for seg in segments:
+        match = src.match_food_text(seg["food_text"])
+        if match["status"] != "none":
+            fids = match["food_version_ids"]
+            qty = _resolve_segment_qty(seg, src.get_food_version(fids[0]))
+            suggestions.append({"text": seg["food_text"], "quantity_g": qty, **match})
+            continue
+        # Whole-segment miss: it may be "A וB"/"A בB" joined — split only now,
+        # so intact names like "יין ורוד" still match first. Recurses one level
+        # deeper for compounds like "דבש ביוגורט וגם בננה".
+        sub = _split_cover(src, seg["food_text"], seg["qty_count"], seg["qty_unit"], depth=0)
+        if sub:
+            for s in sub:
+                fids = src.match_food_text(s["food_text"])["food_version_ids"]
+                qty = _resolve_segment_qty(s, src.get_food_version(fids[0]))
+                suggestions.append({"text": s["food_text"], "quantity_g": qty,
+                                    "status": "exact" if len(fids) == 1 else "ambiguous",
+                                    "food_version_ids": fids})
+            continue
+        unmatched_text.append((seg["food_text"], seg))
+    # Plural normalization pass: "ביצים קשות" -> "ביצה קשה" style variants
+    still_unmatched = []
+    for t, seg in unmatched_text:
+        variants = []
+        for w in t.split():
+            opts = [w]
+            if w.endswith("ים"):
+                opts += [w[:-2] + "ה", w[:-2] + "י", w[:-2]]
+            elif w.endswith("ות"):
+                opts += [w[:-2] + "ה", w[:-2]]
+            elif w.endswith("ית"):
+                opts += [w[:-2] + "ה"]
+            variants.append(opts)
+        found = None
+        for combo in itertools.product(*variants):
+            cand = " ".join(combo)
+            if cand == t:
+                continue
+            m = src.match_food_text(cand)
+            if m["status"] != "none":
+                found = (cand, m)
+                break
+        if found:
+            fids = found[1]["food_version_ids"]
+            qty = _resolve_segment_qty(seg, src.get_food_version(fids[0]))
+            suggestions.append({"text": t, "quantity_g": qty, **found[1]})
+        else:
+            still_unmatched.append(t)
+    unmatched_text = still_unmatched
+    if unmatched_text and data.use_llm:
+        llm_items = await _llm_parse_meal_text(data.text, src)
+        for it in (llm_items or []):
+            match = src.match_food_text(it["name"])
+            if match["status"] == "none":
+                # single-token retry: LLM sometimes adds a qualifier word
+                for w in reversed(it["name"].split()):
+                    match = src.match_food_text(w)
+                    if match["status"] != "none":
+                        break
+            if match["status"] != "none":
+                fids = match["food_version_ids"]
+                suggestions.append({"text": it["name"],
+                                    "quantity_g": str(it["grams"]) if it.get("grams") else None,
+                                    **match})
+    # Anything still unresolved comes back raw so the client can keep it
+    # as a description item (unknown, never zero).
+    matched_texts = {s["text"] for s in suggestions}
+    for t in unmatched_text:
+        if t not in matched_texts:
+            suggestions.append({"text": t, "status": "none",
+                                "food_version_ids": [], "quantity_g": None})
+    return {"suggestions": suggestions}

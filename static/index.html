@@ -8520,36 +8520,155 @@
         }
 
         // ---------- "אכלתי משהו אחר" tab ----------
-        function renderMealsFreeLog() {
+        function mealQtyInputHtml(fid, grams) {
+            // Renders a qty input + unit selector. When the food defines a
+            // household unit (פרוסה/יחידה/כף...) the user can type "2 פרוסות"
+            // instead of grams. Stored value stays grams.
+            const food = mealsFoodIndex[fid];
+            const unit = food?.unit_name_he, ug = food ? parseFloat(food.unit_g) : 0;
+            if (!unit || !ug) {
+                return `<span class="nx-input-wrap" style="width:100px"><input type="number" data-qty-g value="${grams}" min="1" step="any" class="nx-input"><span class="nx-unit">גרם</span></span>`;
+            }
+            const units = Math.round((grams / ug) * 10) / 10;
+            return `<span style="display:inline-flex;gap:6px;align-items:center">
+                <span class="nx-input-wrap" style="width:76px"><input type="number" data-qty-num value="${units}" min="0.5" step="any" class="nx-input"><span class="nx-unit"></span></span>
+                <select data-qty-unit class="nx-select" style="width:auto;min-height:34px">
+                    <option value="u" selected>${escapeFitnessHtml(unit)}</option>
+                    <option value="g">גרם</option>
+                </select>
+                <input type="hidden" data-qty-g value="${grams}">
+            </span>`;
+        }
+        function bindMealQty(row) {
+            // Keep the hidden grams field in sync with the visible input.
+            const num = row.querySelector('[data-qty-num]'), unitSel = row.querySelector('[data-qty-unit]'),
+                g = row.querySelector('[data-qty-g]'), fid = row.dataset.fid;
+            if (!num || !g) return;
+            const food = mealsFoodIndex[fid], ug = food ? parseFloat(food.unit_g) : 0;
+            const sync = () => {
+                const v = parseFloat(num.value) || 0;
+                g.value = (unitSel && unitSel.value === 'g') ? v : Math.round(v * ug * 10) / 10;
+            };
+            num.addEventListener('input', sync);
+            if (unitSel) unitSel.addEventListener('change', () => {
+                if (unitSel.value === 'g') num.value = parseFloat(g.value) || 0;
+                else num.value = ug ? Math.round((parseFloat(g.value) || 0) / ug * 10) / 10 : num.value;
+                sync();
+            });
+        }
+
+        async function renderMealsFreeLog() {
             const el = document.getElementById('meals-free-log');
             el.innerHTML = `<p style="color:var(--nx-text3);font-size:13px;margin:0 0 12px">רשמו מה אכלתם — גם אם זה לא בתוכנית וגם אם לא יודעים בדיוק כמה. מה שלא ידוע יירשם כ"לא ידוע", לא כ-0.</p>
                 <div style="display:grid;gap:10px">
+                    <div style="display:flex;gap:8px;align-items:stretch">
+                        <input id="meals-parse-inp" placeholder='מה אכלת? למשל: "אכלתי 2 פרוסות לחם עם יוגורט וכף טחינה"' class="nx-input" style="flex:1">
+                        <button class="nx-btn nx-btn-primary" id="meals-parse-btn" type="button">נתח</button>
+                    </div>
+                    <div id="meals-parse-out" style="display:grid;gap:8px"></div>
+                    <div id="meals-recents" style="display:grid;gap:8px"></div>
                     <input id="meals-free-text" placeholder="תיאור חופשי — למשל: סנדוויץ' מהבית ספר" class="nx-input">
                     <div id="meals-free-items" style="display:grid;gap:8px"></div>
                     <button class="nx-btn nx-btn-secondary" id="meals-free-add" type="button" style="justify-self:start">${nxIcon('plus', 16)} הוסף מזון מהקטלוג</button>
                     <button class="nx-btn nx-btn-primary nx-btn-lg" id="meals-free-save" type="button">רשום אכילה</button>
                 </div>`;
             const itemsBox = el.querySelector('#meals-free-items');
-            el.querySelector('#meals-free-add').addEventListener('click', () => {
+            const addRow = (fid, grams) => {
                 const row = document.createElement('div');
                 row.style.cssText = 'display:flex;gap:8px;align-items:center;flex-wrap:wrap';
-                row.innerHTML = `<select data-free-fid class="nx-select" style="flex:1;min-width:140px">${(mealsCatalog.foods || []).map(f => `<option value="${f.food_version_id || f.id}">${escapeFitnessHtml(f.name_he)}</option>`).join('')}</select>
-                    <span class="nx-input-wrap" style="width:100px"><input type="number" data-free-qty value="100" min="1" step="any" class="nx-input"><span class="nx-unit">גרם</span></span>
+                row.dataset.fid = fid;
+                row.innerHTML = `<select data-free-fid class="nx-select" style="flex:1;min-width:140px">${(mealsCatalog.foods || []).map(f => `<option value="${f.food_version_id || f.id}" ${(f.food_version_id || f.id) === fid ? 'selected' : ''}>${escapeFitnessHtml(f.name_he)}</option>`).join('')}</select>
+                    <span data-qty-cell>${mealQtyInputHtml(fid, grams)}</span>
                     <button class="nx-btn nx-btn-ghost nx-btn-icon" aria-label="הסר פריט">${nxIcon('x', 16)}</button>`;
+                row.querySelector('[data-free-fid]').addEventListener('change', e => {
+                    row.dataset.fid = e.target.value;
+                    row.querySelector('[data-qty-cell]').innerHTML = mealQtyInputHtml(e.target.value, 100);
+                    bindMealQty(row);
+                });
                 row.querySelector('button').addEventListener('click', () => row.remove());
+                bindMealQty(row);
                 itemsBox.appendChild(row);
-            });
+            };
+            el.querySelector('#meals-free-add').addEventListener('click', () => addRow(null, 100));
             el.querySelector('#meals-free-save').addEventListener('click', () => {
                 const items = [];
                 const text = el.querySelector('#meals-free-text').value.trim();
                 if (text) items.push({ description: text });
                 itemsBox.querySelectorAll('[data-free-fid]').forEach(sel => {
-                    const qty = sel.parentElement.querySelector('[data-free-qty]').value;
+                    const qty = sel.parentElement.querySelector('[data-qty-g]').value;
                     items.push({ food_version_id: sel.value, quantity_g: qty });
                 });
                 if (!items.length) { mealsMessage('כתבו תיאור או הוסיפו מזון', false); return; }
                 mealsLogEating(items, mealsActivePlan?.id, null);
             });
+
+            // --- "מה אכלת?" free-text parse ---
+            const parseInp = el.querySelector('#meals-parse-inp'), parseBtn = el.querySelector('#meals-parse-btn'), parseOut = el.querySelector('#meals-parse-out');
+            const doParse = async () => {
+                const text = parseInp.value.trim();
+                if (!text) { parseInp.focus(); return; }
+                parseBtn.disabled = true; parseOut.innerHTML = '<div class="nx-empty">מנתח...</div>';
+                try {
+                    const r = await safeFetch(`/api/meals/${selectedUserId}/parse-text`, { method: 'POST',
+                        headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text, use_llm: true }) });
+                    const d = await r.json().catch(() => ({}));
+                    parseBtn.disabled = false;
+                    if (!r.ok) { parseOut.innerHTML = `<div class="nx-empty">${escapeFitnessHtml(mealsErr(r, d))}</div>`; return; }
+                    renderMealsSuggestions(parseOut, d);
+                    parseInp.value = '';
+                } catch (e) { parseBtn.disabled = false; parseOut.innerHTML = '<div class="nx-empty">שגיאת רשת</div>'; }
+            };
+            parseBtn.addEventListener('click', doParse);
+            parseInp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); doParse(); } });
+
+            // --- repeats: recent distinct meals + frequent items ---
+            try {
+                const r = await safeFetch(`/api/meals/${selectedUserId}/events?limit=60`);
+                if (r.ok) {
+                    const d = await r.json();
+                    const events = (d.events || []).filter(e => e.event_type === 'recorded' && (e.items || []).some(i => i.food_version_id));
+                    const recentMeals = [], seenMeal = new Set(), freq = {};
+                    for (const ev of events) {
+                        const sig = (ev.items || []).map(i => `${i.food_version_id}:${i.quantity_g}`).sort().join('|');
+                        if (!seenMeal.has(sig) && recentMeals.length < 5) { seenMeal.add(sig); recentMeals.push(ev); }
+                        (ev.items || []).forEach(i => { if (i.food_version_id) freq[i.food_version_id] = (freq[i.food_version_id] || 0) + 1; });
+                    }
+                    const topFoods = Object.entries(freq).sort((a, b) => b[1] - a[1]).slice(0, 8).map(([fid]) => fid);
+                    const box = el.querySelector('#meals-recents');
+                    if (recentMeals.length || topFoods.length) {
+                        box.innerHTML = '<div class="nx-meta" style="margin-top:4px">רישום מהיר:</div>';
+                        recentMeals.forEach(ev => {
+                            const chip = document.createElement('button');
+                            chip.type = 'button'; chip.className = 'nx-btn nx-btn-secondary nx-btn-sm';
+                            chip.style.cssText = 'justify-content:flex-start;text-align:right';
+                            const names = (ev.items || []).map(i => escapeFitnessHtml(i.name_he || i.description || 'פריט')).join(' · ');
+                            const yesterday = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+                            const dayTag = ev.nutrition_date === mealsToday() ? 'היום' : ev.nutrition_date === yesterday ? 'אתמול' : (ev.nutrition_date || '');
+                            chip.innerHTML = `${nxIcon('repeat', 14)} <span>${names}</span> <span class="nx-meta" style="margin-inline-start:auto">${escapeFitnessHtml(dayTag)}</span>`;
+                            chip.addEventListener('click', async () => {
+                                const items = (ev.items || []).map(i => i.food_version_id
+                                    ? { food_version_id: i.food_version_id, quantity_g: i.quantity_g }
+                                    : { description: i.description, quantity_g: i.quantity_g });
+                                await mealsLogEating(items, mealsActivePlan?.id, 'repeat');
+                            });
+                            box.appendChild(chip);
+                        });
+                        if (topFoods.length) {
+                            const freqRow = document.createElement('div');
+                            freqRow.style.cssText = 'display:flex;gap:6px;flex-wrap:wrap;margin-top:2px';
+                            topFoods.forEach(fid => {
+                                const c = document.createElement('button');
+                                c.type = 'button'; c.className = 'nx-btn nx-btn-ghost nx-btn-sm';
+                                c.style.cssText = 'border:1px solid var(--nx-border)';
+                                c.textContent = mealFoodName(fid);
+                                c.addEventListener('click', () => addRow(fid, 100));
+                                freqRow.appendChild(c);
+                            });
+                            box.appendChild(freqRow);
+                        }
+                    }
+                }
+            } catch (e) { /* recents are a nicety */ }
         }
 
         // ---------- trainee voice logging ----------
@@ -8588,31 +8707,46 @@
             } catch (e) { result.innerHTML = '<div class="nx-empty">שגיאת רשת</div>'; }
         }
 
-        function renderMealsVoiceSuggestions(d) {
-            const result = document.getElementById('meals-voice-result');
-            result.innerHTML = `<p style="color:var(--nx-text2);font-size:14px"><strong>שמעתי:</strong> ${escapeFitnessHtml(d.transcript || '')}</p>`;
+        // Shared suggestion renderer for voice + typed free-text logs.
+        // Prefills backend-parsed quantity_g and offers household units
+        // (פרוסה/יחידה/כף) when the food defines them.
+        function renderMealsSuggestions(result, d, sourceTag) {
             (d.suggestions || []).forEach((sug, idx) => {
                 const row = document.createElement('div');
                 row.style.cssText = 'display:flex;gap:8px;align-items:center;padding:6px 0;flex-wrap:wrap;font-size:14px';
                 let selectHtml;
+                const prefill = sug.quantity_g != null ? Math.round(parseFloat(sug.quantity_g)) : 100;
                 if (sug.status === 'ambiguous') {
                     selectHtml = `<select data-idx="${idx}" class="nx-select" style="width:auto">${(sug.food_version_ids || []).map(fid => `<option value="${fid}">${escapeFitnessHtml(mealFoodName(fid))}</option>`).join('')}</select>`;
                 } else {
                     const fid = (sug.food_version_ids || [])[0];
                     selectHtml = `<span data-idx="${idx}" data-fid="${fid || ''}">${escapeFitnessHtml(mealFoodName(fid) || sug.text)}</span>`;
                 }
+                const firstFid = (sug.food_version_ids || [])[0];
                 row.innerHTML = `<span style="flex:1">"${escapeFitnessHtml(sug.text)}" ← ${selectHtml}</span>
-                    <span class="nx-input-wrap" style="width:90px"><input type="number" data-qty="${idx}" value="100" min="1" max="2000" class="nx-input"><span class="nx-unit">גרם</span></span>`;
+                    <span data-qty-cell>${mealQtyInputHtml(firstFid, prefill)}</span>`;
+                row.dataset.fid = firstFid || '';
+                const sel = row.querySelector('select[data-idx]');
+                if (sel) sel.addEventListener('change', () => {
+                    row.dataset.fid = sel.value;
+                    row.querySelector('[data-qty-cell]').innerHTML = mealQtyInputHtml(sel.value, 100);
+                    bindMealQty(row);
+                });
+                bindMealQty(row);
                 result.appendChild(row);
             });
-            const matched = new Set((d.suggestions || []).map(sug => sug.text));
-            (d.transcript || '').replace(/עם/g, ',').split(',').map(t => t.trim()).filter(t => t && !matched.has(t)).forEach((text, i) => {
-                const row = document.createElement('div');
-                row.style.cssText = 'display:flex;gap:8px;align-items:center;padding:6px 0;flex-wrap:wrap;color:var(--nx-warning);font-size:14px';
-                row.innerHTML = `<span style="flex:1">"${escapeFitnessHtml(text)}" ← לא זוהה בקטלוג</span>
-                    <span class="nx-input-wrap" style="width:90px"><input type="number" data-freetext-idx="${i}" data-freetext="${escapeFitnessHtml(text)}" value="100" min="1" max="2000" class="nx-input"><span class="nx-unit">גרם</span></span>`;
-                result.appendChild(row);
-            });
+            const matched = new Set((d.suggestions || []).filter(s => (s.food_version_ids || []).length).map(sug => sug.text));
+            ((d.suggestions || []).filter(s => s.status === 'none')).concat(
+                d.transcript ? (d.transcript || '').replace(/עם/g, ',').split(',').map(t => t.trim())
+                    .filter(t => t && !matched.has(t))
+                    .filter(t => !(d.suggestions || []).some(s => s.text === t)).map(t => ({ text: t })) : [])
+                .forEach((sug, i) => {
+                    const row = document.createElement('div');
+                    row.style.cssText = 'display:flex;gap:8px;align-items:center;padding:6px 0;flex-wrap:wrap;color:var(--nx-warning);font-size:14px';
+                    row.innerHTML = `<span style="flex:1">"${escapeFitnessHtml(sug.text)}" ← לא זוהה בקטלוג</span>
+                        <span class="nx-input-wrap" style="width:90px"><input type="number" data-freetext-idx="${i}" data-freetext="${escapeFitnessHtml(sug.text)}" value="100" min="1" max="2000" class="nx-input"><span class="nx-unit">גרם</span></span>`;
+                    result.appendChild(row);
+                });
             const confirmBtn = document.createElement('button');
             confirmBtn.className = 'nx-btn nx-btn-primary nx-btn-lg';
             confirmBtn.style.cssText = 'margin-top:12px;width:100%';
@@ -8620,19 +8754,24 @@
             confirmBtn.addEventListener('click', () => {
                 const items = [];
                 result.querySelectorAll('[data-idx]').forEach(elm => {
-                    const idx = elm.dataset.idx;
                     const fid = elm.tagName === 'SELECT' ? elm.value : elm.dataset.fid;
-                    const qty = result.querySelector(`[data-qty="${idx}"]`)?.value;
+                    const qty = elm.closest('div').querySelector('[data-qty-g]')?.value;
                     if (fid) items.push({ food_version_id: fid, quantity_g: String(qty || '100') });
                 });
                 result.querySelectorAll('[data-freetext]').forEach(elm => {
                     items.push({ description: elm.dataset.freetext, quantity_g: String(elm.value || '100') });
                 });
                 if (!items.length) { mealsMessage('אין פריטים לרישום', false); return; }
-                mealsLogEating(items, mealsActivePlan?.id, 'voice');
+                mealsLogEating(items, mealsActivePlan?.id, sourceTag || 'voice');
                 result.innerHTML = '';
             });
             result.appendChild(confirmBtn);
+        }
+
+        function renderMealsVoiceSuggestions(d) {
+            const result = document.getElementById('meals-voice-result');
+            result.innerHTML = `<p style="color:var(--nx-text2);font-size:14px"><strong>שמעתי:</strong> ${escapeFitnessHtml(d.transcript || '')}</p>`;
+            renderMealsSuggestions(result, d, 'voice');
         }
 
         // ---------- wiring ----------
