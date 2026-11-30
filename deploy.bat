@@ -30,7 +30,8 @@ if not "%~1"=="" (
     if defined SSH_KEY (
         set "SSH_KEY_PATH=%SSH_KEY%"
     ) else (
-        set "SSH_KEY_PATH=%USERPROFILE%\.ssh\id_ed25519"
+        set "SSH_KEY_PATH=%USERPROFILE%\.ssh\id_new_deploy"
+        if not exist "!SSH_KEY_PATH!" set "SSH_KEY_PATH=%USERPROFILE%\.ssh\id_ed25519"
     )
 )
 
@@ -352,4 +353,4 @@ ssh %SSH_OPTS% %SERVER% "docker compose -p neuraltrader ps" || echo "[SMOKE] neu
 if "%DEPLOY_VOLATILITYHUNTER%"=="1" ssh %SSH_OPTS% %SERVER% "docker compose -p volatilityhunter ps" || echo "[SMOKE] volatilityhunter stack status check failed"
 
 echo [OK] Deployment complete.
-pause
+pause
