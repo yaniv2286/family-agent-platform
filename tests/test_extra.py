@@ -825,6 +825,18 @@ class TestAnswerVerdict:
             {"role": "user", "content": "יש לי 5 בובות בבית"},
         ]) is None
 
+    def test_addition_via_arriving_more_is_confirmed(self):
+        # QA catch (Lavi, כיתה א): "5 עכבישים ומגיעים עוד 3" hides the
+        # addition behind 'עוד' separated from 'ומגיעים' - the parser saw no
+        # operator, produced only trick-number candidates, and the verdict
+        # was ambiguous so the LLM called a correct 8 'קרובה'.
+        result = self.tutor._extract_answer_verdict([
+            {"role": "assistant", "content": "מצוין, לביא! 10 פחות 2 באמת שווה ל-8! כל הכבוד! עכשיו: כמה עכבישים ישנם אם יש לך 5 עכבישים ומגיעים עוד 3? כמה עכבישים יש לך עכשיו?"},
+            {"role": "user", "content": "8"},
+        ])
+        assert result is not None
+        assert result[1] == "8" and result[3] is True
+
 
 class TestReplyArithmeticSanitizer:
     """KOKO's own equations are verified before reaching the child."""

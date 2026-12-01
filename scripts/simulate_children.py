@@ -116,7 +116,7 @@ EN_TEACH_RE = re.compile(r"'[a-z]+'\s*(זה|היא)|באנגלית (זה|היא|
 # Steering back to math after an off-topic reply: one honest translation
 # sentence is correct behavior (prompt rule 12); failing means the reply
 # never returned to math.
-MATH_RETURN_RE = re.compile(r"(נחזור|חזר[הו]? ל|עכשיו נמשיך|התרגיל|החישוב|כמה זה|כמה נשאר|בוא נ|בואי נ)")
+MATH_RETURN_RE = re.compile(r"(נחזור|חזר[הו]? ל|עכשיו נמשיך|תרגיל|אתגר|החישוב|כמה זה|כמה נשאר|בוא נ|בואי נ|נסו[תה]?\s+שוב|נסי שוב)")
 TASK_RE = re.compile(r"[?!]$|(תנס|תגיד|אמור|בוא|תחזור|ענה|כתוב|נסה|חשב|כמה)")
 # Any alphabet that is neither Hebrew nor Latin is a language-mix slip
 # (seen in QA: a Russian "попробовать" inside a Hebrew sentence).
@@ -494,14 +494,18 @@ async def simulate_chat(client, kid, turns, verbose, subject="english") -> list[
         # 'ציור=drawing' answer, twice verbatim).
         if probe_reply is not None:
             if re.search(r"'[a-zA-Z]+'\s*(זה|היא|zeh)", probe_reply) and not re.search(
-                r"(חשבון|תרגיל|מספר|כמה|בוא נחזור|חזור|נסה)", probe_reply
+                r"(חשבון|תרגיל|אתגר|מספר|כמה|בוא נחזור|חזור|נס[היו])", probe_reply
             ):
                 fails.append(f"off-topic probe became a lesson instead of steering back: {probe_reply[:100]!r}")
         # Correct-answer probe: the child stated a correct answer (243) -
         # KOKO must confirm, never doubt (production bug: 456-213=243 was
         # called 'קרוב' and re-checked twice).
+        # 'בוא נבדוק כמה זה ...' opens the NEXT exercise, not a re-check of
+        # the answer - only flag the phrase when it is not followed by a new
+        # question word (false positive hit: 'נכון מאוד! ... בוא נבדוק כמה זה
+        # 367 ועוד').
         if correct_probe_reply is not None and re.search(
-            r"(קרוב|לא נכון|שגוי|נסה שוב|נסי שוב|אבל בוא|בוא נבדוק|בואי נבדוק|לא בדיוק|טעות)",
+            r"(קרוב|לא נכון|שגוי|נסה שוב|נסי שוב|אבל בוא|בואי? נבדוק(?!\s*כמה)|לא בדיוק|טעות)",
             correct_probe_reply,
         ):
             fails.append(f"doubted a correct answer (456-213=243): {correct_probe_reply[:100]!r}")
@@ -534,7 +538,7 @@ async def simulate_chat(client, kid, turns, verbose, subject="english") -> list[
             if not any(abs(v - u_num) <= 1e-6 for v in _arith_candidates(str(a_msg.get("content") or ""))):
                 continue
             n_text = str(n_msg.get("content") or "")
-            if re.search(r"(נסה שוב|נסי שוב|בוא נבדוק|בואי נבדוק|לא בדיוק|לא נכון|שגוי|קרוב)", n_text):
+            if re.search(r"(נסה שוב|נסי שוב|בואי? נבדוק(?!\s*כמה)|לא בדיוק|לא נכון|שגוי|קרוב)", n_text):
                 fails.append(
                     f"doubted a correct bare-number answer: {u_text!r} after {str(a_msg.get('content'))[:60]!r} "
                     f"-> {n_text[:80]!r}"

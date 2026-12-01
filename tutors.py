@@ -1269,7 +1269,12 @@ class MathTutor(BaseAgent):
                 # subtraction - strip it or "54 ל-9" parses as 54-9=45 and a
                 # correct division answer gets marked wrong (נויה, 1.12).
                 between = re.sub(r"(?<=[א-ת])-$", "", between)
-                if any(k in between for k in ("+", "ועוד", "פלוס", "מוסיף", "חיבור", "סך")):
+                # Standalone "עוד" between numbers = "N more" (adds) - e.g.
+                # "5 עכבישים ומגיעים עוד 3". Word-boundary match so "עודף"
+                # (remainder) does not misfire (QA catch: לביא's correct 8
+                # to 5+3 was doubted because 'ומגיעים עוד' hid the operator).
+                if (any(k in between for k in ("+", "ועוד", "פלוס", "מוסיף", "חיבור", "סך"))
+                        or re.search(r"(?<![א-ת])עוד(?![א-ת])", between)):
                     op = "+"
                 elif any(k in between for k in ("-", "פחות", "מינוס", "נשאר", "הפחת", "הוריד", "פחית", "מחסיר", "לוקח", "עוזב", "סלק", "איבד", "הפרש", "הבדל")):
                     op = "-"
@@ -1290,7 +1295,7 @@ class MathTutor(BaseAgent):
                     seg = text[seg_start:seg_end if seg_end != -1 else None].lower()
                     if any(k in seg for k in ("פחות", "מינוס", "מפחית", "מחסיר", "מוריד", "פחית", "חיסור", "להוריד", "נשאר", "לוקח", "עוזב", "סלק", "איבד", "אוכל", "הפרש", "הבדל")):
                         op = "-"
-                    elif any(k in seg for k in ("ועוד", "פלוס", "מוסיף", "מחבר", "חיבור")):
+                    elif any(k in seg for k in ("ועוד", "פלוס", "מוסיף", "מחבר", "חיבור", "מגיע", "מצטרף", "נוסף", "הוספ")):
                         op = "+"
                     elif any(k in seg for k in ("כפל", "כפול", "פעמים")):
                         op = "*"
