@@ -789,6 +789,42 @@ class TestAnswerVerdict:
             self._history("כמה זה 6 - 2? וגם כמה זה 9 - 4?", "3")
         ) is None
 
+    def test_late_answer_after_side_talk_still_correct(self):
+        # Production miss (Noya, 1.12): tutor asked 54÷9, she detoured to a
+        # mic complaint, then answered 'שווה גם שש' - correct - but the
+        # verdict paired her reply with the meta-answer and Koko called it
+        # 'כיוון יפה אבל...' instead of נכון.
+        result = self.tutor._extract_answer_verdict([
+            {"role": "assistant", "content": "42 חלקי 7 אכן שווה ל-6. את ממש מעולה בזה! בואי נמשיך: מה דעתך לחלק 54 ל-9?"},
+            {"role": "user", "content": "נכון שאתה אומר שכתוב מעבד, כאילו אחרי שאתה אומר משהו?"},
+            {"role": "assistant", "content": "אני מבין שהתגובה לפעמים לוקחת זמן. אשתדל לשפר את המהירות."},
+            {"role": "user", "content": "שווה גם שש. הכול שווה שש."},
+        ])
+        assert result is not None
+        q, correct, ua, ok = result
+        assert correct == "6" and ok is True
+
+    def test_late_wrong_answer_still_gets_wrong_verdict(self):
+        # Same detour, wrong value: the pending question must grade it.
+        result = self.tutor._extract_answer_verdict([
+            {"role": "assistant", "content": "מה דעתך לחלק 54 ל-9?"},
+            {"role": "user", "content": "רגע, למה זה לוקח זמן?"},
+            {"role": "assistant", "content": "אשתדל לענות מהר יותר."},
+            {"role": "user", "content": "שווה חמש."},
+        ])
+        assert result is not None
+        assert result[1] == "6" and result[3] is False
+
+    def test_free_chat_during_detour_not_graded(self):
+        # A non-answer reply inside the detour must not inherit the pending
+        # question's verdict.
+        assert self.tutor._extract_answer_verdict([
+            {"role": "assistant", "content": "מה דעתך לחלק 54 ל-9?"},
+            {"role": "user", "content": "רגע, שאלה אחרת"},
+            {"role": "assistant", "content": "בטח, שאלי."},
+            {"role": "user", "content": "יש לי 5 בובות בבית"},
+        ]) is None
+
 
 class TestReplyArithmeticSanitizer:
     """KOKO's own equations are verified before reaching the child."""

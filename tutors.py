@@ -1180,6 +1180,26 @@ class MathTutor(BaseAgent):
     SUBJECT = "math"
 
 
+    def _pending_arith_question(
+        self, conversation_history: List[Dict]
+    ) -> Tuple[str, list]:
+        """Most recent assistant message that contains arithmetic candidates,
+        plus those candidates. Children often answer a turn or two late after
+        a side comment (נויה answered 'שווה גם שש' to 54÷9 one turn after a
+        mic complaint) - pairing the reply with the *immediately* previous
+        assistant message loses the verdict whenever that message was
+        meta-talk with no numbers. Walk back within a short window."""
+        last_idx = len(conversation_history) - 2
+        for i in range(last_idx, max(last_idx - 8, -1), -1):
+            msg = conversation_history[i]
+            if msg.get("role") != "assistant":
+                continue
+            text = str(msg.get("content") or "")
+            candidates = self._arith_question_candidates(text)
+            if candidates:
+                return text, candidates
+        return "", []
+
     def _extract_correct_arithmetic_answer(
         self, conversation_history: List[Dict]
     ) -> Optional[Tuple[str, str, str]]:
@@ -1190,10 +1210,8 @@ class MathTutor(BaseAgent):
         if not conversation_history or len(conversation_history) < 2:
             return None
         last_user = conversation_history[-1]
-        last_assistant = conversation_history[-2]
-        if last_user.get("role") != "user" or last_assistant.get("role") != "assistant":
+        if last_user.get("role") != "user":
             return None
-        assistant_text = str(last_assistant.get("content") or "")
         user_text = str(last_user.get("content") or "")
 
         # Spoken answers arrive as digits OR Hebrew words ("שלושים וחמש") -
@@ -1213,7 +1231,7 @@ class MathTutor(BaseAgent):
         # a worked trick like "5*10=50, 50-5=45"). Collect every candidate and
         # confirm if ANY of them evaluates to the child's answer - otherwise a
         # correct answer gets judged "almost" by the LLM.
-        candidates = self._arith_question_candidates(assistant_text)
+        _assistant_text, candidates = self._pending_arith_question(conversation_history)
         if not candidates:
             return None
         for question, computed, _pos in candidates:
@@ -1246,9 +1264,14 @@ class MathTutor(BaseAgent):
             for i in range(len(num_iter) - 1):
                 a_txt, b_txt = num_iter[i].group(), num_iter[i + 1].group()
                 between = text[num_iter[i].end():num_iter[i + 1].start()].lower()
+                # A dash glued to the next number after a Hebrew preposition
+                # letter ("ל-9" = "to 9", "ב-7") is a preposition, not
+                # subtraction - strip it or "54 ל-9" parses as 54-9=45 and a
+                # correct division answer gets marked wrong (נויה, 1.12).
+                between = re.sub(r"(?<=[א-ת])-$", "", between)
                 if any(k in between for k in ("+", "ועוד", "פלוס", "מוסיף", "חיבור", "סך")):
                     op = "+"
-                elif any(k in between for k in ("-", "פחות", "מינוס", "נשאר", "הפחת", "הוריד", "פחית", "מחסיר", "לוקח", "עוזב", "סלק", "איבד")):
+                elif any(k in between for k in ("-", "פחות", "מינוס", "נשאר", "הפחת", "הוריד", "פחית", "מחסיר", "לוקח", "עוזב", "סלק", "איבד", "הפרש", "הבדל")):
                     op = "-"
                 elif any(k in between for k in ("*", "כפול", "כפל", "פעמים")):
                     op = "*"
@@ -1265,7 +1288,7 @@ class MathTutor(BaseAgent):
                     seg_start = text.rfind(".", 0, num_iter[i].start()) + 1
                     seg_end = text.find(".", num_iter[i + 1].end())
                     seg = text[seg_start:seg_end if seg_end != -1 else None].lower()
-                    if any(k in seg for k in ("פחות", "מינוס", "מפחית", "מחסיר", "מוריד", "פחית", "חיסור", "להוריד", "נשאר", "לוקח", "עוזב", "סלק", "איבד", "אוכל")):
+                    if any(k in seg for k in ("פחות", "מינוס", "מפחית", "מחסיר", "מוריד", "פחית", "חיסור", "להוריד", "נשאר", "לוקח", "עוזב", "סלק", "איבד", "אוכל", "הפרש", "הבדל")):
                         op = "-"
                     elif any(k in seg for k in ("ועוד", "פלוס", "מוסיף", "מחבר", "חיבור")):
                         op = "+"
@@ -1281,13 +1304,20 @@ class MathTutor(BaseAgent):
                     continue
                 candidates.append((f"{a_txt} {op} {b_txt}", value, num_iter[i].start() + pos_offset))
 
-        # Prefer candidates inside question sentences ("כמה זה ...?"). The tutor
-        # often shows worked trick steps after the question - an intermediate
-        # result like 50 in "5*10=50" must not confirm a wrong answer to 9*5.
+        # Prefer candidates inside question sentences ("כמה זה ...?" or a
+        # '?'-terminated sentence). The tutor often shows worked trick steps
+        # after the question - an intermediate result like 50 in "5*10=50"
+        # must not confirm a wrong answer to 9*5. The old pattern let a
+        # matched '?' swallow every following sentence, so the filter never
+        # actually filtered: scan one sentence at a time and keep only real
+        # question segments.
         question_candidates = []
-        for match in re.finditer(r"[^.\n?!]*(?:כמה|\?)[^.\n?!]*[.?!]?", assistant_text):
+        for match in re.finditer(r"[^.\n?!]+[.?!]?", assistant_text):
+            seg_text = match.group()
+            if "כמה" not in seg_text and "?" not in seg_text:
+                continue
             start = len(candidates)
-            _scan(match.group(), pos_offset=match.start())
+            _scan(seg_text, pos_offset=match.start())
             question_candidates.extend(candidates[start:])
         if question_candidates:
             candidates = question_candidates
@@ -1330,11 +1360,9 @@ class MathTutor(BaseAgent):
         if not conversation_history or len(conversation_history) < 2:
             return None
         last_user = conversation_history[-1]
-        last_assistant = conversation_history[-2]
-        if last_user.get("role") != "user" or last_assistant.get("role") != "assistant":
+        if last_user.get("role") != "user":
             return None
         user_text = str(last_user.get("content") or "")
-        assistant_text = str(last_assistant.get("content") or "")
         if not self._looks_like_answer(user_text):
             return None
         num_match = re.search(r"\d+(?:\.\d+)?", user_text)
@@ -1343,7 +1371,7 @@ class MathTutor(BaseAgent):
             return None
         user_answer_str = num_match.group() if num_match else (
             str(int(hebrew_num)) if float(hebrew_num).is_integer() else str(hebrew_num))
-        candidates = self._arith_question_candidates(assistant_text)
+        _assistant_text, candidates = self._pending_arith_question(conversation_history)
         values = {round(c[1], 6) for c in candidates}
         if len(values) != 1:
             return None  # ambiguous - several different possible answers
