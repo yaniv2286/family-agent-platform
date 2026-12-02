@@ -2039,6 +2039,12 @@ def _pending_nudge(recent_history: List[Dict], conversation_history: List[Dict],
     ts = last.get("timestamp")
     if ts is None or (datetime.utcnow() - ts) > timedelta(hours=2):
         return None
+    # Rapid reconnects (mobile wake/reload) re-nudge the same pending
+    # question seconds apart - production showed an identical 'עוד מחכה לך'
+    # pair 10s apart. Suppress when the previous nudge is still fresh.
+    if str(last.get("content") or "").startswith("עוד מחכה לך") \
+            and (datetime.utcnow() - ts) < timedelta(minutes=10):
+        return None
     text = str(last.get("content") or "").strip()
     if "?" not in text:
         return None

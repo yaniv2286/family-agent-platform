@@ -946,6 +946,19 @@ class TestPendingNudge:
                  "timestamp": datetime.utcnow()}]
         assert _pending_nudge(hist, [], "x") is None
 
+    def test_fresh_nudge_not_reduplicated(self):
+        # Production: mobile reconnects fired 'עוד מחכה לך' twice 10s apart.
+        # A nudge sent minutes ago must not trigger an identical one.
+        assert _pending_nudge(
+            self._hist("עוד מחכה לך, ינאי! איך נוכל לחלק את 12 ל-4?", minutes=2),
+            [], "ינאי") is None
+
+    def test_stale_nudge_can_repeat(self):
+        out = _pending_nudge(
+            self._hist("עוד מחכה לך, ינאי! איך נוכל לחלק את 12 ל-4?", minutes=30),
+            [], "ינאי")
+        assert out is not None and "עוד מחכה לך" in out
+
 
 class TestDrillLoopEscalation:
     """Regression: a child was drilled on 'I kick ball' five turns in a row
