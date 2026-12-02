@@ -2578,33 +2578,58 @@ def _split_cover(src: CatalogSource, text: str, inh_count, inh_unit, depth: int)
     text cannot be fully covered — so multi-word names like "יין ורוד" are
     never split. `inh_*` carry a quantity spoken before the whole segment
     (e.g. "כפית דבש ביוגורט" -> כפית attaches to the first fragment)."""
-    if src.match_food_text(text)["status"] != "none":
-        return [{"food_text": text, "qty_g": None, "qty_count": inh_count, "qty_unit": inh_unit}]
+    for cand in (text, re.sub(r"\s+של\s+.*$", "", text)):
+        # possessive tail: "צולנט של אמא" -> "צולנט"
+        if cand and src.match_food_text(cand)["status"] != "none":
+            return [{"food_text": cand, "qty_g": None, "qty_count": inh_count, "qty_unit": inh_unit}]
     if depth >= 2:
         return None
-    for conj in (r"\s+ו", r"\s+ב"):
-        parts = re.split(conj, text)
-        if len(parts) <= 1:
+    for conj, conj_word in ((r"\s+ו", " ו"), (r"\s+ב", " ב")):
+        raw_parts = re.split(conj, text)
+        if len(raw_parts) <= 1:
             continue
-        out = []
-        ok = True
-        for i, p in enumerate(parts):
+        parts = []
+        for p in raw_parts:
             p = _strip_fillers(p.strip())
             rest, g, c, u = _extract_qty(p)
             rest = _strip_fillers(rest)
             if not rest:
+                parts = None
+                break
+            parts.append({"food_text": rest, "qty_g": g, "qty_count": c, "qty_unit": u})
+        if not parts:
+            continue
+        if parts[0]["qty_count"] is None:
+            parts[0]["qty_count"], parts[0]["qty_unit"] = inh_count, inh_unit
+        out = []
+        i = 0
+        ok = True
+        while i < len(parts):
+            # Greedy longest-match: a real dish name may itself contain the
+            # conjunction ("אורז ובריקס"), so try the longest joined span first.
+            joined = None
+            for j in range(len(parts), i + 1, -1):
+                name = conj_word.join(x["food_text"] for x in parts[i:j])
+                if src.match_food_text(name)["status"] != "none":
+                    joined = (name, j)
+                    break
+            if joined:
+                out.append({"food_text": joined[0], "qty_g": parts[i]["qty_g"],
+                            "qty_count": parts[i]["qty_count"], "qty_unit": parts[i]["qty_unit"]})
+                i = joined[1]
+                continue
+            single = parts[i]
+            if src.match_food_text(single["food_text"])["status"] != "none":
+                out.append(single)
+                i += 1
+                continue
+            deeper = _split_cover(src, single["food_text"], single["qty_count"],
+                                  single["qty_unit"], depth + 1)
+            if deeper is None:
                 ok = False
                 break
-            ic = c if c is not None else (inh_count if i == 0 else None)
-            iu = u if u is not None else (inh_unit if i == 0 else None)
-            if src.match_food_text(rest)["status"] != "none":
-                out.append({"food_text": rest, "qty_g": g, "qty_count": ic, "qty_unit": iu})
-            else:
-                deeper = _split_cover(src, rest, ic, iu, depth + 1)
-                if deeper is None:
-                    ok = False
-                    break
-                out.extend(deeper)
+            out.extend(deeper)
+            i += 1
         if ok and out:
             return out
     return None
