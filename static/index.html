@@ -5369,6 +5369,7 @@
 
         let lastSentContent = '';
         let lastSentAt = 0;
+        let sendInFlight = false;
         // Send message to tutor
         async function sendMessage(content) {
             if (!selectedUserId || !selectedSubject) {
@@ -5378,6 +5379,15 @@
             // Dedup: the solver auto-sends the answer AND the kid may press
             // send / the mic may transcribe the same answer - don't fire twice.
             if (content === lastSentContent && Date.now() - lastSentAt < 4000) return;
+            // A second send while a reply is in-flight (Whisper transcript
+            // racing a typed send on mobile) stores two user turns against
+            // one stale history and forks the conversation - production:
+            // 'עשרים.' and '10' landed one second apart. Drop the racer.
+            if (sendInFlight) {
+                reportClientLog('chat', 'send-dropped-inflight');
+                return;
+            }
+            sendInFlight = true;
             lastSentContent = content;
             lastSentAt = Date.now();
 
@@ -5444,6 +5454,7 @@
                 thinking.remove();
                 addMessage('assistant', 'שגיאה בשליחת ההודעה. אנא נסה שוב!');
             } finally {
+                sendInFlight = false;
                 if (sendButton) sendButton.disabled = false;
                 if (voiceButton) voiceButton.disabled = false;
             }

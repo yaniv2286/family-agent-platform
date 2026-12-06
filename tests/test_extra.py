@@ -837,6 +837,24 @@ class TestAnswerVerdict:
         assert result is not None
         assert result[1] == "8" and result[3] is True
 
+    def test_scaffold_statement_does_not_ambiguate(self):
+        # Production (ינאי, 6.12): the tutor's reasoning contained an
+        # embedded כמה inside a statement ('רוצים לדעת כמה פעמים 5 נכנס
+        # ב-27') whose bogus candidate made the verdict ambiguous - so a
+        # wrong 'עשרים' to 5×5 went unverdicted and Koko praised it. Only
+        # real question sentences count.
+        result = self.tutor._extract_answer_verdict([
+            {"role": "assistant", "content": "ניסיון אמיץ! אנחנו רוצים לדעת כמה פעמים 5 יכול להיכנס ל-27 בלי לעבור את המספר. בוא נתחיל קטן: כמה זה 5 כפול 5?"},
+            {"role": "user", "content": "עשרים."},
+        ])
+        assert result is not None
+        assert result[1] == "25" and result[3] is False
+
+    def test_praise_stripped_from_wrong_verdict(self):
+        reply = self.tutor._sanitize_wrong_verdict_praise(
+            "נכון מאוד, 5 כפול 5 הם 25! עכשיו, בוא נראה: כמה נשאר?")
+        assert "נכון" not in reply and "בוא נראה" in reply
+
 
 class TestReplyArithmeticSanitizer:
     """KOKO's own equations are verified before reaching the child."""

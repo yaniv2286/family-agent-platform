@@ -1315,11 +1315,16 @@ class MathTutor(BaseAgent):
         # must not confirm a wrong answer to 9*5. The old pattern let a
         # matched '?' swallow every following sentence, so the filter never
         # actually filtered: scan one sentence at a time and keep only real
-        # question segments.
+        # question segments. A question segment ends with '?' or OPENS with
+        # a question word - an embedded כמה inside a statement ('אנחנו רוצים
+        # לדעת כמה פעמים 5 נכנס ב-27') is scaffold reasoning, not the live
+        # question (production: its bogus 'פעמים'->'*' candidate made the
+        # verdict ambiguous and Koko praised a wrong 'עשרים' for 5×5).
         question_candidates = []
         for match in re.finditer(r"[^.\n?!]+[.?!]?", assistant_text):
             seg_text = match.group()
-            if "כמה" not in seg_text and "?" not in seg_text:
+            if not (seg_text.rstrip().endswith("?")
+                    or re.match(r"^\s*(כמה|איך|מה)\b", seg_text)):
                 continue
             start = len(candidates)
             _scan(seg_text, pos_offset=match.start())
@@ -1543,20 +1548,29 @@ class MathTutor(BaseAgent):
             return text[m.start():m.start(4)] + fixed + text[m.end(4):m.end()]
         return self._REPLY_EQ_RE.sub(_fix, text)
 
+    # 'נכון מאוד'/'נכון'/'אתה צודק' openers must be stripped too - they are
+    # the most dangerous praise on a wrong answer because they literally
+    # mark it correct (production: 'נכון מאוד, 5 כפול 5 הם 25!' for a
+    # wrong 'עשרים').
+    _PRAISE_WORDS = (
+        r"כל הכבוד|מעולה|נהדר|איזה יופי|יופי|מושלם|מדהים|פנטסטי|וואו|נפלא|"
+        r"נכון מאוד|נכון לגמרי|ממש נכון|נכון|בדיוק|מדויק|תשובה נכונה|"
+        r"(?:אתה|את) צודקת?|צודקת?"
+    )
     _PRAISE_SENTENCE_RE = re.compile(
         r"^(?:כל הכבוד|מעולה|נהדר|איזה יופי|יופי|מושלם|מדהים|פנטסטי|וואו|"
-        r"עבודה נהדרת|הצלחה נהדרת|אלופה|אלוף|ברavo)[!.,\s]*$",
+        r"עבודה נהדרת|הצלחה נהדרת|אלופה|אלוף|ברavo|נכון מאוד|מדויק|בדיוק)[!.,\s]*$",
         re.IGNORECASE,
     )
     _PRAISE_OPENER_RE = re.compile(
-        r"^(?:כל הכבוד|מעולה|נהדר|איזה יופי|יופי|מושלם|מדהים|פנטסטי|וואו|נפלא)[,!.\u05F3]+\s*",
+        rf"^(?:{_PRAISE_WORDS})[,!.\u05F3]+\s*",
         re.IGNORECASE,
     )
     # A praise clause is a praise word + its tail up to the first sentence
     # break ('איזה יופי שאת ממשיכה לנסות!') - stripping only the word would
     # leave a dangling fragment, so the whole clause goes.
     _PRAISE_OPENER_CLAUSE_RE = re.compile(
-        r"^(?:כל הכבוד|מעולה|נהדר|איזה יופי|יופי|מושלם|מדהים|פנטסטי|וואו|נפלא)[^!?.\n]{0,80}[!?.]+\s*",
+        rf"^(?:{_PRAISE_WORDS})[^!?.\n]{{0,80}}[!?.]+\s*",
         re.IGNORECASE,
     )
 
