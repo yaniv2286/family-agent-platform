@@ -2281,7 +2281,7 @@
             </div>
 
             <div class="input-area">
-                <button class="voice-button" id="voice-button">🎤 לחץ לדיבור</button>
+                <button class="voice-button" id="voice-button">🎤 החזק לדיבור</button>
                 <div class="ptt-hint" id="ptt-hint">⌨️ אפשר גם להחזיק <kbd>רווח</kbd>, לדבר, ולשחרר</div>
                 <input type="file" id="voice-file-input" accept="audio/*" style="position: absolute; left: -9999px; opacity: 0; width: 1px; height: 1px; overflow: hidden;">
                 <div class="text-input-group">
@@ -2330,11 +2330,23 @@
         // interruption (mic press, subject switch, back button) bumps it so a
         // pending /speech response can never start playing over the child.
         let speechGeneration = 0;
+        // True from the moment a /speech request is claimed until the
+        // utterance ends or is dropped - covers the fetch window where
+        // currentAudio is still null. A mic that opens while this is set
+        // records Koko's own voice through the speaker and the transcript
+        // gets discarded as echo (נויה, Dec 6: a real answer thrown away).
+        let speechInFlight = false;
+
+        function kokoAudible() {
+            return speechInFlight
+                || !!(currentAudio && !currentAudio.paused && !currentAudio.ended);
+        }
 
         // Stops whatever Koko is saying right now AND cancels any TTS audio
         // still being fetched on the server round-trip.
         function stopKokoSpeech() {
             speechGeneration++;
+            speechInFlight = false;
             stopLipSync();
             if (currentAudio) {
                 currentAudio.pause();
@@ -2713,7 +2725,7 @@
             sendButton.textContent = 'שלח';
             sendButton.disabled = false;
             voiceButton.classList.remove('listening');
-            voiceButton.textContent = recognition ? '🎤 לחץ לדיבור' : '🎤 הקלט/י הודעה';
+            voiceButton.textContent = recognition ? '🎤 החזק לדיבור' : '🎤 החזק להקלטה';
             voiceFileInput.value = '';
         }
 
@@ -5489,6 +5501,11 @@
             // Claim this utterance - any newer stopKokoSpeech()/speakResponse
             // bumps the generation so we must not play afterwards.
             const generation = ++speechGeneration;
+            speechInFlight = true;
+            // The button tells the child Koko is mid-sentence - pressing it
+            // now stops her and starts recording (the echo guard catches any
+            // speaker tail that slips into the capture).
+            if (voiceButton) voiceButton.textContent = '🔊 קוקו מדברת…';
 
             // Stop any currently playing audio before starting a new one.
             if (currentAudio) {
@@ -5508,8 +5525,9 @@
                 if (!response.ok || !speechCt.includes('audio')) {
                     console.error('TTS request failed:', response.status, speechCt);
                     reportClientLog('tts', `speech failed status=${response.status} ct=${speechCt.slice(0, 40)}`);
+                    speechInFlight = false;
                     showTtsFailureHint();
-                    autoListenAfterSpeech();
+                    afterKokoSpeech();
                     return;
                 }
 
@@ -5533,7 +5551,8 @@
                         if (audio.__dead) return;
                         URL.revokeObjectURL(audio.src);
                         if (currentAudio === audio) currentAudio = null;
-                        autoListenAfterSpeech();
+                        if (generation === speechGeneration) speechInFlight = false;
+                        afterKokoSpeech();
                     });
                     await new Promise(res => mediaSource.addEventListener('sourceopen', res, { once: true }));
                     const sourceBuffer = mediaSource.addSourceBuffer('audio/mpeg');
@@ -5564,10 +5583,14 @@
                                 playStarted = true;
                                 audio.play().catch((playError) => {
                                     console.warn('TTS autoplay blocked, will retry on next gesture:', playError);
+                                    if (generation === speechGeneration) speechInFlight = false;
                                     const blocked = audio;
                                     promptAutoplayHint();
                                     const retry = () => {
-                                        if (blocked && blocked === currentAudio) blocked.play().catch(() => {});
+                                        if (blocked && blocked === currentAudio) {
+                                            speechInFlight = true;
+                                            blocked.play().catch(() => {});
+                                        }
                                         hideAutoplayHint();
                                     };
                                     document.addEventListener('pointerdown', retry, { once: true });
@@ -5618,7 +5641,8 @@
                 currentAudio.addEventListener('ended', () => {
                     URL.revokeObjectURL(url);
                     currentAudio = null;
-                    autoListenAfterSpeech();
+                    if (generation === speechGeneration) speechInFlight = false;
+                    afterKokoSpeech();
                 });
 
                 try {
@@ -5642,7 +5666,7 @@
                 console.error('Error playing TTS:', error);
                 reportClientLog('tts', `play error: ${String(error).slice(0, 120)}`);
                 showTtsFailureHint();
-                autoListenAfterSpeech();
+                afterKokoSpeech();
             }
         }
 
@@ -5670,7 +5694,8 @@
                 retryAudio.addEventListener('ended', () => {
                     URL.revokeObjectURL(url);
                     if (currentAudio === retryAudio) currentAudio = null;
-                    autoListenAfterSpeech();
+                    if (generation === speechGeneration) speechInFlight = false;
+                    afterKokoSpeech();
                 });
                 try {
                     await retryAudio.play();
@@ -5685,8 +5710,9 @@
                 }
             } catch (e2) {
                 reportClientLog('tts', `blob retry failed: ${String(e2).slice(0, 100)}`);
+                if (generation === speechGeneration) speechInFlight = false;
                 showTtsFailureHint();
-                autoListenAfterSpeech();
+                afterKokoSpeech();
             }
         }
 
@@ -5722,23 +5748,13 @@
            tutoring screen, only where a spoken answer is expected (free chat
            or a lesson's speak-slide), and it disarms after a few consecutive
            empty captures so a noisy room cannot loop it forever. */
-        let autoListenMisses = 0;
-        let listenWasAuto = false;
-
-        function autoListenAfterSpeech() {
-            if (!tutoringScreen.classList.contains('show')) return;
+        // The mic NEVER opens by itself: the child presses the button, holds
+        // it while talking, and the release submits (push-to-talk). This only
+        // restores the button label once Koko's voice has left the air, so a
+        // press never lands mid-utterance unnoticed.
+        function afterKokoSpeech() {
             if (isListening || micStarting || pushToTalkHeld) return;
-            if (voiceButton.disabled) return;
-            if (activeLesson && !lessonSlideAnswer) return;
-            if (selectedSubject !== 'english' && selectedSubject !== 'math') return;
-            if (autoListenMisses >= 3) return;
-            listenWasAuto = true;
-            reportClientLog('voice', 'auto-listen');
-            // A short grace lets the TTS tail fade from the room before the
-            // mic opens - on speakers it otherwise records Koko's own voice.
-            setTimeout(() => {
-                if (listenWasAuto) startListening();
-            }, 800);
+            voiceButton.textContent = recognition ? '🎤 החזק לדיבור' : '🎤 החזק להקלטה';
         }
 
         // Voice capture
@@ -5790,7 +5806,6 @@
                 return;
             }
             if (kokoWasSpeakingAtMic && isEchoOfKoko(transcript)) {
-                if (listenWasAuto) autoListenMisses++;
                 console.warn('Discarded TTS echo transcript:', transcript);
                 addMessage('assistant', 'שמעתי את עצמי מדברת 😄 בואי ננסה שוב — מה התשובה?');
                 return;
@@ -5873,7 +5888,7 @@
                 };
             } else {
                 // No browser speech API — fallback to Whisper upload.
-                voiceButton.textContent = '🎤 הקלט/י הודעה';
+                voiceButton.textContent = '🎤 החזק להקלטה';
             }
         }
 
@@ -6083,7 +6098,7 @@
             isListening = false;
             if (tutorStatusState === 'listening') setTutorStatus('idle');
             voiceButton.classList.remove('listening');
-            voiceButton.textContent = recognition ? '🎤 לחץ לדיבור' : '🎤 הקלט/י הודעה';
+            voiceButton.textContent = recognition ? '🎤 החזק לדיבור' : '🎤 החזק להקלטה';
         }
 
         async function uploadVoiceRecording(file, generation = voiceGeneration) {
@@ -6108,30 +6123,22 @@
                 reportClientLog('voice', `transcription-result hasText=${!!data.text}`);
                 if (data.text) {
                     if (kokoWasSpeakingAtMic && isEchoOfKoko(data.text)) {
-                        // An echo is not engagement - count it like an empty
-                        // recording so auto-listen eventually disengages in a
-                        // reverb-y room instead of looping forever.
-                        if (listenWasAuto) autoListenMisses++;
                         console.warn('Discarded TTS echo transcript:', data.text);
                         addMessage('assistant', 'שמעתי את עצמי מדברת 😄 בואי ננסה שוב — מה התשובה?');
                     } else if (lessonSlideAnswer) {
-                        autoListenMisses = 0;
                         // Voice answer inside a scripted lesson goes to the
                         // slide, not the free-chat endpoint.
                         const slideAnswer = lessonSlideAnswer;
                         lessonSlideAnswer = null;
                         slideAnswer(data.text);
                     } else {
-                        autoListenMisses = 0;
                         textInput.value = data.text;
                         sendMessage(data.text);
                     }
                 } else {
-                    if (listenWasAuto) autoListenMisses++;
                     reportClientLog('voice', 'transcription-empty');
                     addMessage('assistant', 'לא הצלחתי לזהות דיבור בהקלטה. נסו שוב, ודברו אחרי שהכפתור מציג הקלטה.');
                 }
-                listenWasAuto = false;
             } catch (error) {
                 console.error('Voice upload failed:', error);
                 if (generation === voiceGeneration) {
@@ -9301,10 +9308,8 @@
             // Stop any playing TTS the instant the child presses the microphone,
             // before getUserMedia or any other async work - including audio
             // still being fetched on the server.
-            kokoWasSpeakingAtMic = !!currentAudio;
+            kokoWasSpeakingAtMic = kokoAudible();
             stopKokoSpeech();
-            listenWasAuto = false;
-            autoListenMisses = 0; // manual engagement re-arms auto-listen
 
             const handleVoiceClick = async () => {
                 if (isListening || micStarting) {
@@ -9327,9 +9332,9 @@
         });
 
         /* ================= Push-to-talk ==================================
-           Desktop: hold Space - Koko listens; release - Koko answers.
-           Touch: long-press the mic button for the same behaviour (a short
-           tap keeps the existing tap-to-start / tap-to-send toggle). */
+           The mic never opens by itself. The child presses and holds (Space
+           on desktop, the mic button on touch) - Koko listens; release -
+           Koko answers. A synthetic click (keyboard/AT) still toggles. */
         let suppressNextVoiceClick = false;
         let pttPressedAt = 0;
         let pttStartPromise = null;
@@ -9350,10 +9355,8 @@
             if (pushToTalkHeld) return;
             pushToTalkHeld = true;
             pttPressedAt = performance.now();
-            kokoWasSpeakingAtMic = !!currentAudio;
+            kokoWasSpeakingAtMic = kokoAudible();
             stopKokoSpeech();
-            listenWasAuto = false;
-            autoListenMisses = 0;
             playGesture('listen');
             pttStartPromise = (isListening || micStarting) ? Promise.resolve(true) : startListening();
             pttStartPromise.then(started => {
@@ -9379,7 +9382,7 @@
                 // permission prompt) - nothing real was captured, so cancel
                 // instead of sending a silent clip that Whisper would invent.
                 finishListening(false);
-                addMessage('assistant', 'המיקרופון מוכן 🎤 עכשיו החזיקו את הרווח, דברו, ושחררו בסוף.');
+                addMessage('assistant', 'המיקרופון מוכן 🎤 עכשיו החזיקו את כפתור המיקרופון, דברו, ושחררו בסוף.');
                 return;
             }
             // A tiny tap is almost always accidental - cancel, don't send.
@@ -9404,24 +9407,20 @@
         window.addEventListener('blur', () => { if (pushToTalkHeld) pushToTalkRelease(); });
         document.addEventListener('visibilitychange', () => { if (document.hidden && pushToTalkHeld) pushToTalkRelease(); });
 
-        // Touch/mouse long-press on the mic button.
-        let longPressTimer = null;
+        // The mic button itself is push-to-talk: pointerdown opens the
+        // recorder, pointerup submits. A too-short tap (<300ms) cancels in
+        // pushToTalkRelease instead of sending an empty clip. The click that
+        // follows every real press is swallowed so it cannot toggle.
         voiceButton.addEventListener('pointerdown', (e) => {
             if (e.button !== 0 || isListening || micStarting) return;
-            clearTimeout(longPressTimer);
-            longPressTimer = setTimeout(() => {
-                longPressTimer = null;
-                if (!pushToTalkAllowed()) return;
-                suppressNextVoiceClick = true;
-                pushToTalkPress();
-            }, 350);
+            if (!pushToTalkAllowed()) return;
+            suppressNextVoiceClick = true;
+            pushToTalkPress();
         });
-        const endLongPress = () => {
-            if (longPressTimer) { clearTimeout(longPressTimer); longPressTimer = null; return; }
-            if (pushToTalkHeld) pushToTalkRelease();
-        };
-        voiceButton.addEventListener('pointerup', endLongPress);
-        voiceButton.addEventListener('pointercancel', endLongPress);
+        const endPress = () => { if (pushToTalkHeld) pushToTalkRelease(); };
+        voiceButton.addEventListener('pointerup', endPress);
+        voiceButton.addEventListener('pointercancel', endPress);
+        voiceButton.addEventListener('pointerleave', endPress);
         voiceButton.addEventListener('contextmenu', (e) => e.preventDefault());
 
         voiceFileInput.addEventListener('change', (e) => {
