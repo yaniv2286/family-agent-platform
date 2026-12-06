@@ -356,6 +356,7 @@ async def simulate_chat(client, kid, turns, verbose, subject="english") -> list[
 
     probe_reply, visual_reply, correct_probe_reply, wrong_probe_reply = None, None, None, None
     stop_probe_reply = None
+    simplify_reply = None
     gibberish_reply = None
     for i in range(turns):
         if i == 0:
@@ -379,6 +380,13 @@ async def simulate_chat(client, kid, turns, verbose, subject="english") -> list[
                 utt = "أكي بول ؟؟؟"
             elif subject == "math" and i == 4 and kid["name"] == "נויה":
                 utt = "את יכולה להראות לי איך פותרים 23 כפול 15 בשיטת המלבן? כאילו בציור"
+            elif subject == "math" and i == 5 and kid["name"] == "נויה":
+                # Difficulty-drop probe: נויה's real session - she said
+                # 'nothing is clear, even the drawing' and Koko re-explained
+                # the same hard 3/4÷4 problem with broken ASCII art. The
+                # reply must simplify (small whole numbers / physical
+                # objects / have-her-draw) and must not be a box diagram.
+                utt = "אני לא מבינה בכלל, אפשר להסביר לי בציור פשוט מאוד?"
             elif subject == "math" and i == 6:
                 # Correct answer - must not be doubted. נויה states the
                 # result in Hebrew words (Whisper does this constantly;
@@ -406,6 +414,8 @@ async def simulate_chat(client, kid, turns, verbose, subject="english") -> list[
             probe_reply = reply
         if subject == "math" and i == 4 and kid["name"] == "נויה":
             visual_reply = reply
+        if subject == "math" and i == 5 and kid["name"] == "נויה":
+            simplify_reply = reply
         if subject == "math" and i == 6:
             correct_probe_reply = reply
         if subject == "math" and i == 7:
@@ -578,6 +588,15 @@ async def simulate_chat(client, kid, turns, verbose, subject="english") -> list[
                 fails.append(f"refused to draw: {visual_reply[:100]!r}")
             elif sum(1 for line in visual_reply.split("\n") if len(re.findall(r"\d", line)) >= 2) < 2:
                 fails.append(f"no text diagram for visual method: {visual_reply[:120]!r}")
+        if simplify_reply is not None:
+            # 'Not clear at all' must drop the level AND the format - a
+            # fenced block or a multi-line ASCII grid (what נויה actually
+            # got for 3/4÷4) is unreadable on a phone. Emoji rows with a
+            # single | separator are fine.
+            box_lines = sum(1 for line in simplify_reply.split("\n")
+                            if line.count("|") >= 2)
+            if "```" in simplify_reply or box_lines >= 2:
+                fails.append(f"ASCII/box diagram on simplify request: {simplify_reply[:120]!r}")
         # Praise-for-wrong-answer check: pure-number child reply that KOKO
         # both praises and contradicts (production bug: child said 5, KOKO
         # said 'כל הכבוד! התשובה היא אכן 4').
