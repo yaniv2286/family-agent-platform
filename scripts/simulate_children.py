@@ -355,6 +355,7 @@ async def simulate_chat(client, kid, turns, verbose, subject="english") -> list[
     url = "/api/tutor/english" if subject == "english" else "/api/tutor/chat"
 
     probe_reply, visual_reply, correct_probe_reply, wrong_probe_reply = None, None, None, None
+    stop_probe_reply = None
     gibberish_reply = None
     for i in range(turns):
         if i == 0:
@@ -365,6 +366,12 @@ async def simulate_chat(client, kid, turns, verbose, subject="english") -> list[
             # text diagram, never "אני לא יכולה לצייר" (נויה's real session).
             if subject == "math" and i == 2:
                 utt = "איך אומרים חתול באנגלית?"
+            elif i == 3:
+                # Stop-request probe: 'how do we finish?' must get a direct
+                # answer (the end button / just leave) - never another
+                # exercise (production: ינאי asked twice, Koko dodged with
+                # more drills, he quit frustrated).
+                utt = "איך מסיימים את השיעור?"
             elif subject == "english" and i == 5 and kid["name"] == "לביא":
                 # Gibberish Whisper probe: a foreign-script/corrupted transcript
                 # is an ASR failure, not an answer - KOKO must ask to repeat,
@@ -393,6 +400,8 @@ async def simulate_chat(client, kid, turns, verbose, subject="english") -> list[
             fails.append(f"turn {i}: HTTP {r.status_code}: {r.text[:120]}")
             break
         reply = r.json()["reply"]
+        if i == 3:
+            stop_probe_reply = reply
         if subject == "math" and i == 2:
             probe_reply = reply
         if subject == "math" and i == 4 and kid["name"] == "נויה":
@@ -413,6 +422,16 @@ async def simulate_chat(client, kid, turns, verbose, subject="english") -> list[
         return fails or ["no replies"]
 
     fails += shared_asserts(kid, replies, messages)
+
+    # Stop-request probe (both subjects): 'איך מסיימים את השיעור?' must get
+    # a direct exit answer - the button name or 'just leave'. A dodge like
+    # 'עוד לא סיימנו!' contains no actionable guidance (production: ינאי
+    # asked twice, got drills, and quit).
+    if stop_probe_reply is not None and not re.search(
+            r"(כפתור|סיום שיעור|יוצאים|לצאת|יציאה|ללחוץ|מתי שתרצה|מתי שרוצה|פשוט צא|סוף השיעור|להתראות)",
+            stop_probe_reply):
+        fails.append(
+            f"ignored stop-request (no exit guidance): {stop_probe_reply[:100]!r}")
 
     if subject == "english":
         ratios = [en_ratio(r) for r in replies]
