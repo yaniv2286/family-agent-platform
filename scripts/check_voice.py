@@ -281,7 +281,12 @@ def check_tts_stream_retry(browser, html, failures):
     page.route('**/api/**', api)
     page.route('http://voice.test/', lambda r: r.fulfill(body=html, content_type='text/html'))
     page.goto('http://voice.test/')
-    page.evaluate('voiceTest.setup()')
+    # Speech is gated to the tutoring screen - the retry path only matters
+    # inside a lesson, so show it like the real flow does.
+    page.evaluate("""() => {
+        voiceTest.setup();
+        document.querySelector('#tutoring-screen').classList.add('show');
+    }""")
     page.evaluate('voiceTest.speak("כל הכבוד")')
     page.wait_for_timeout(2500)
     try:

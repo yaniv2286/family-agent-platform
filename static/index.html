@@ -2240,6 +2240,8 @@
             </div>
             <div id="ec-list"></div>
             <button class="end-session-button" id="ec-free-chat" style="background:linear-gradient(135deg,#667eea,#764ba2);margin-top:14px">💬 שיחה חופשית עם KOKO</button>
+            <button class="end-session-button" id="ec-materials-button" style="background:linear-gradient(135deg,#7c3aed,#a855f7);margin-top:10px">📎 העלאת קובץ ללמידה</button>
+            <div id="ec-upload-note" style="display:none;margin-top:8px;color:#6d28d9;font-weight:700"></div>
         </div>
 
         <!-- Tutoring Screen -->
@@ -3449,7 +3451,12 @@
                 feedback.textContent = personalizeHe(result.praise_he || '');
                 speakResponse(personalizeHe(result.praise_he || ''), result.correct ? 'celebrate' : 'nod');
                 const last = index + 1 >= lesson.slides.length;
-                setTimeout(() => last ? finish(nextStars) : renderLessonSlide(index + 1, nextStars), 1600);
+                setTimeout(() => {
+                    // The child may have pressed "חזור" during the delay -
+                    // never advance (or auto-complete) a lesson after exit.
+                    if (!activeLesson) return;
+                    last ? finish(nextStars) : renderLessonSlide(index + 1, nextStars);
+                }, 1600);
             };
 
             if (slide.type === 'speak' || slide.type === 'letter') {
@@ -3694,10 +3701,16 @@
             }
         }
 
-        // Go back to previous screen
+        // Go back to previous screen. Speech and the mic always die on any
+        // back press - Koko's voice must never outlive her screen.
         function goBack() {
             lessonSlideAnswer = null;
             activeLesson = null;
+            stopKokoSpeech();
+            stopListening();
+            // Any open game/solver overlay belongs to the lesson screen -
+            // leaving it up would float it over the next screen.
+            document.querySelectorAll('.vm-modal-overlay').forEach(el => el.remove());
             if (!adminScreen.classList.contains('hidden')) {
                 showScreen('profile');
             } else if (agentLogsScreen.classList.contains('show')) {
@@ -3709,8 +3722,6 @@
             } else if (tutoringScreen.classList.contains('show')) {
                 if (historyBtn) historyBtn.style.display = 'none';
                 closeHistoryPanel();
-                stopKokoSpeech();
-                stopListening();
                 showScreen('subject');
                 stopSessionTimer();
             } else if (!subjectScreen.classList.contains('hidden')) {
@@ -4550,18 +4561,45 @@
             });
         }
 
-        if (materialsButton && materialFileInput) {
-            materialsButton.addEventListener('click', () => {
+        // Upload feedback goes to the chat when inside a lesson, or to the
+        // inline note when triggered from the English courses screen.
+        function materialFeedback(msg) {
+            if (tutoringScreen.classList.contains('show')) {
+                addMessage('assistant', msg);
+            } else {
+                const note = document.getElementById('ec-upload-note');
+                if (note) {
+                    note.textContent = msg;
+                    note.style.display = 'block';
+                    setTimeout(() => { note.style.display = 'none'; }, 6000);
+                }
+            }
+        }
+
+        const ecMaterialsButton = document.getElementById('ec-materials-button');
+        if (materialFileInput) {
+            const openPicker = (btn) => {
                 if (!selectedUserProfile || !selectedSubject) return;
                 materialFileInput.value = '';
+                materialFileInput.dataset.trigger = btn ? btn.id : '';
                 materialFileInput.click();
+            };
+            if (materialsButton) materialsButton.addEventListener('click', () => openPicker(materialsButton));
+            // The English entry point is the courses screen, not the tutoring
+            // screen - the upload must be reachable from there too, with
+            // subject pinned to english (selectSubject returns before setting
+            // it when opening the courses catalog).
+            if (ecMaterialsButton) ecMaterialsButton.addEventListener('click', () => {
+                selectedSubject = 'english';
+                openPicker(ecMaterialsButton);
             });
             materialFileInput.addEventListener('change', async () => {
                 const file = materialFileInput.files && materialFileInput.files[0];
                 if (!file || !selectedUserProfile || !selectedSubject) return;
-                const originalText = materialsButton.textContent;
-                materialsButton.disabled = true;
-                materialsButton.textContent = '⏳ קורא את הקובץ…';
+                const triggerBtn = document.getElementById(materialFileInput.dataset.trigger) || materialsButton;
+                const originalText = triggerBtn.textContent;
+                triggerBtn.disabled = true;
+                triggerBtn.textContent = '⏳ קורא את הקובץ…';
                 try {
                     const form = new FormData();
                     form.append('file', file);
@@ -4582,18 +4620,18 @@
                     }
                     const data = await resp.json().catch(() => ({}));
                     if (!resp.ok) {
-                        addMessage('assistant', data.detail || 'לא הצלחתי לקרוא את הקובץ הזה. נסה קובץ אחר?');
+                        materialFeedback(data.detail || 'לא הצלחתי לקרוא את הקובץ הזה. נסה קובץ אחר?');
                     } else {
-                        addMessage('assistant', `קיבלתי את הקובץ "${file.name}"! 📚 בוא נלמד אותו יחד - אני אתחיל להסביר לך את הנושא הראשון.`);
+                        materialFeedback(`קיבלתי את הקובץ "${file.name}"! 📚 בוא נלמד אותו יחד - אני אתחיל להסביר לך את הנושא הראשון.`);
                         await loadMaterials();
                         await speakResponse('קיבלתי את הקובץ! בוא נלמד אותו יחד');
                     }
                 } catch (e) {
                     console.error('material upload failed', e);
-                    addMessage('assistant', 'משהו השתבש בהעלאת הקובץ. אולי לנסות שוב?');
+                    materialFeedback('משהו השתבש בהעלאת הקובץ. אולי לנסות שוב?');
                 } finally {
-                    materialsButton.disabled = false;
-                    materialsButton.textContent = originalText;
+                    triggerBtn.disabled = false;
+                    triggerBtn.textContent = originalText;
                 }
             });
         }
@@ -5577,6 +5615,10 @@
             // Never speak nothing: a missing reply used to reach TTS as the
             // literal word "undefined" and Koko said it out loud (Nov 23).
             if (text === undefined || text === null || !String(text).trim()) return;
+            // Koko only speaks inside the lesson screen. A delayed slide-speak
+            // or a chat reply that lands after "חזור" must stay silent -
+            // otherwise her voice keeps playing on the subject/profile screens.
+            if (!tutoringScreen.classList.contains('show')) return;
             // Strip emojis/pictographic symbols and Markdown bold markers -
             // these apply regardless of subject.
             let ttsText = String(text)
