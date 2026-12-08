@@ -567,6 +567,18 @@ BUILTIN_AGENTS = [
         "secret_env": None,
     },
     {
+        "agent_id": "land_acquisitions",
+        "name": "Land Acquisitions",
+        "description": "US vacant-land acquisitions: deterministic GIS/buy-box filtering, FL county liquidity scan, and Google Sheets handoff.",
+        "kind": "platform",
+        "capabilities": ["filter", "scan", "sync"],
+        "is_builtin": 1,
+        "module_path": "agents.land_acquisitions",
+        "router_attr": "router",
+        "remote_url": None,
+        "secret_env": None,
+    },
+    {
         "agent_id": "neuraltrader",
         "name": "NeuralTrader",
         "description": "Paper trading execution agent.",

@@ -32,6 +32,7 @@ services:
       - AGENT_VOLATILITYHUNTER_URL=http://volatilityhunter_monitoring:8080
       - NUTRITION_DATABASE_URL=postgresql+asyncpg://koko_app:${NUTRITION_APP_PASSWORD}@postgres:5432/nutrition
       - NUTRITION_ADMIN_DATABASE_URL=postgresql+asyncpg://koko_owner:${NUTRITION_OWNER_PASSWORD}@postgres:5432/nutrition
+      - LAND_OUTPUT_DIR=/app/data/land/outputs
     env_file:
       - .env
     volumes:

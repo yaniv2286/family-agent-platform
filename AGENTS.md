@@ -223,3 +223,66 @@ Default mode uses a fresh temporary nutrition SQLite DB in-process;
 alongside the mock suite and `simulate_children.py`. Non-zero exit = do not
 deploy. Never loosen an assertion to go green — fix the defect and add a
 regression in `tests/test_meal_coach.py`.
+## Land Acquisitions agent
+
+`agents/land_acquisitions/` is an isolated built-in agent (registered as
+`land_acquisitions`, router `/api/land/*`, parent/admin only). It runs US
+vacant-land acquisitions: a deterministic GIS/buy-box pre-mail filter for
+Highlands County parcels, a Florida 67-county FDOR NAL/SDF liquidity scan,
+and a Google Sheets handoff. All financial/filter logic is deterministic —
+the optional LLM pass (`OPENAI_API_KEY`, `LAND_LLM_MODEL`, default
+`gpt-6-luna`) only reads listing notes for red flags and writes a Hebrew
+DD summary.
+
+Runtime state and inputs live under `data/` (never commit):
+`LAND_DATA_DIR` (default `data/land`) holds `state.json`,
+`listings_inbox.csv`, and `fdor/` for official NAL/SDF files;
+`LAND_GIS_CACHE_DB` (default `data/gis_cache.db`) caches successful GIS
+lookups only. Outputs go to `LAND_OUTPUT_DIR` (default `outputs/`; the
+container sets `/app/data/land/outputs` so they survive redeploys).
+Shipped seed mail CSVs live in `agents/land_acquisitions/seed/` — not in a
+dir named `data`, which deploy.bat excludes.
+
+Endpoints: `GET /api/land/status`, `POST /api/land/run-highlands-filter`
+(`?wait=true`, body `{"limit": N}`), `POST /api/land/scan-fl-counties`,
+`POST /api/land/sync-sheets`, `POST /api/land/run-nightly`,
+`GET /api/land/download/{highlands_clean|top5_summary|counties_ranked}`.
+CLI mirror: `python -m agents.land_acquisitions run-highlands-filter
+[--limit N] [--budget-min M] | scan-fl-counties | sync-sheets | nightly`.
+Nightly schedule: `LAND_NIGHTLY_ENABLED` (1), `LAND_NIGHTLY_HOUR_UTC` (5),
+`LAND_NIGHTLY_MINUTE` (0). The nightly filter stage is capped by
+`LAND_NIGHTLY_FILTER_BUDGET_MIN` (default 15 min); parcels not fully
+resolvable from `data/gis_cache.db` when the budget expires come out
+UNVERIFIED `time_budget` and are retried next run. EPQS slope calls run
+~15 s each, so the FIRST cold run should be done manually (button or CLI,
+no budget) to warm `data/gis_cache.db` — afterwards nightlies are fast.
+
+Sheets: `GOOGLE_SHEET_ID` (default built-in), `GOOGLE_SERVICE_ACCOUNT_JSON`
+(JSON string or path). Only Tab 1 and Tab 4 are ever written; Tab 4 stays
+disabled until `LAND_TAB4_SYNC_ENABLED=1` (layout pending owner
+confirmation). Missing credentials make the sync job "skipped", not an
+error.
+
+FEMA NFHL's primary endpoint resets TLS from non-US IPs, so flood lookups
+fall back to an Esri mirror (`LAND_FEMA_FALLBACK_URL`, default the reduced
+USA flood hazard layer) with a per-run circuit breaker; results record
+`flood_source` and lookup failures produce UNVERIFIED, never a guessed
+PASS.
+
+Tests: `python -m pytest tests/test_land_acquisitions.py -q` (fully mocked
+GIS/Sheets, no network).
+
+## Land Acquisitions standalone page (/land)
+
+`static/land.html` is a dedicated parent/admin workspace for the land agent
+only — pipeline explanation, job status/actions, live buy-box parameters
+(`GET /api/land/config`), the Highlands parcels table with full-audit vs
+mail-ready tabs (`GET /api/land/parcels?source=audit|clean`), the county
+ranking (`GET /api/land/counties`) and the listings audit
+(`GET /api/land/listings`). All read-only endpoints degrade to empty rows
+(HTTP 200) when output CSVs do not exist yet. The page reuses the
+`app_pin` localStorage key and `x-app-pin` header like the dashboard; the
+admin grid card in index.html navigates there. The compact land panel in
+`static/dashboard.html` still exists unchanged.
+
+

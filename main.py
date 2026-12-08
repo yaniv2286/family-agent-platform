@@ -82,6 +82,7 @@ from agents.nutrition_agent import router as nutrition_router
 from agents.nutrition_coach_agent import router as meal_coach_router
 from agents.meal_assistant import router as meal_assistant_router
 from agents.scout_ideas_agent import router as scout_router
+from agents.land_acquisitions import router as land_router
 from nutrition_db import init_nutrition_db
 from rbac import resolve_role, Role
 from english_curriculum import (
@@ -208,6 +209,7 @@ for _router in (
     meal_assistant_router,
     meal_coach_router,
     scout_router,
+    land_router,
 ):
     app.include_router(_router)
 
@@ -372,6 +374,12 @@ async def serve_dashboard():
     the kids-facing index.html - this is a hidden route for parents only.
     """
     return FileResponse("static/dashboard.html")
+
+
+@app.get("/land")
+async def serve_land():
+    """Standalone Land Acquisitions workspace (parent/admin data)."""
+    return FileResponse("static/land.html")
 
 
 @app.get("/health")

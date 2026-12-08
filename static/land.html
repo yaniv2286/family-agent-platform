@@ -1,0 +1,1192 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>סוכן רכישת קרקעות — פלורידה</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+
+        body {
+            font-family: 'Segoe UI', Tahoma, Arial, sans-serif;
+            background: #f4f6f9;
+            color: #2c3440;
+            min-height: 100vh;
+        }
+
+        .header-bar {
+            background: #1f3a52;
+            color: #fff;
+            padding: 18px 24px;
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 12px;
+        }
+
+        .header-bar h1 { font-size: 1.35em; font-weight: 700; }
+
+        .header-bar .caption {
+            font-size: 0.82em;
+            color: #b8c9da;
+            width: 100%;
+        }
+
+        .page {
+            max-width: 1240px;
+            margin: 0 auto;
+            padding: 20px 16px 60px;
+        }
+
+        details.section {
+            background: #fff;
+            border: 1px solid #dde3ea;
+            border-radius: 10px;
+            margin-bottom: 18px;
+            overflow: hidden;
+        }
+
+        details.section > summary {
+            cursor: pointer;
+            padding: 14px 18px;
+            font-size: 1.05em;
+            font-weight: 700;
+            color: #1f3a52;
+            list-style: none;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            user-select: none;
+        }
+
+        details.section > summary::-webkit-details-marker { display: none; }
+
+        details.section > summary::before {
+            content: '▸';
+            color: #7a8ba0;
+            transition: transform 0.15s;
+        }
+
+        details.section[open] > summary::before { transform: rotate(90deg); }
+
+        .section-body { padding: 0 18px 18px; }
+
+        /* pipeline strip */
+        .pipeline {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+            align-items: stretch;
+        }
+
+        .step-card {
+            background: #f2f7fc;
+            border: 1px solid #cfdfeb;
+            border-radius: 8px;
+            padding: 10px 12px;
+            flex: 1 1 200px;
+            min-width: 180px;
+            font-size: 0.85em;
+            line-height: 1.45;
+        }
+
+        .step-card .step-num {
+            display: inline-block;
+            background: #1f3a52;
+            color: #fff;
+            border-radius: 50%;
+            width: 22px;
+            height: 22px;
+            line-height: 22px;
+            text-align: center;
+            font-size: 0.85em;
+            font-weight: 700;
+            margin-left: 6px;
+        }
+
+        .step-card .step-title { font-weight: 700; color: #1f3a52; }
+
+        .step-arrow {
+            align-self: center;
+            color: #7a8ba0;
+            font-weight: 700;
+        }
+
+        .note-box {
+            margin-top: 12px;
+            background: #fdf6e3;
+            border: 1px solid #e8d9a8;
+            border-radius: 8px;
+            padding: 10px 14px;
+            font-size: 0.85em;
+            color: #6b5d2a;
+        }
+
+        /* status */
+        .job-line {
+            padding: 7px 12px;
+            border-radius: 6px;
+            background: #f6f8fa;
+            border: 1px solid #e4e9ef;
+            margin-bottom: 6px;
+            font-size: 0.88em;
+        }
+
+        .job-line .st-ok { color: #1c7c3a; font-weight: 600; }
+        .job-line .st-error { color: #b3271e; font-weight: 600; }
+        .job-line .st-running { color: #0b5cad; font-weight: 600; }
+        .job-line .st-skipped, .job-line .st-interrupted { color: #9a6a00; font-weight: 600; }
+
+        .counts-line {
+            font-size: 0.83em;
+            color: #55637a;
+            margin: 8px 0;
+            line-height: 1.6;
+        }
+
+        .btn-row {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+            margin-top: 12px;
+        }
+
+        .btn {
+            padding: 8px 16px;
+            border-radius: 8px;
+            border: none;
+            background: #1f3a52;
+            color: #fff;
+            font-size: 0.88em;
+            font-weight: 600;
+            cursor: pointer;
+            font-family: inherit;
+        }
+
+        .btn:hover { background: #2a4d6d; }
+
+        .btn:disabled { background: #b6c1cd; cursor: not-allowed; }
+
+        .btn.secondary { background: #e8edf3; color: #1f3a52; border: 1px solid #c5d0dc; }
+
+        .btn.secondary:hover:not(:disabled) { background: #d9e2ec; }
+
+        /* config cards */
+        .cfg-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+            gap: 12px;
+        }
+
+        .cfg-card {
+            background: #f8fafc;
+            border: 1px solid #e0e6ed;
+            border-radius: 8px;
+            padding: 12px 14px;
+        }
+
+        .cfg-card h4 {
+            color: #1f3a52;
+            font-size: 0.92em;
+            margin-bottom: 8px;
+            padding-bottom: 6px;
+            border-bottom: 1px solid #e0e6ed;
+        }
+
+        .cfg-row {
+            display: flex;
+            justify-content: space-between;
+            font-size: 0.84em;
+            padding: 3px 0;
+            gap: 8px;
+        }
+
+        .cfg-row .k { color: #55637a; }
+        .cfg-row .v { font-weight: 600; text-align: left; }
+
+        .env-note {
+            font-size: 0.78em;
+            color: #8896a8;
+            margin-top: 8px;
+            line-height: 1.6;
+        }
+
+        /* parcels table */
+        .tab-row {
+            display: flex;
+            gap: 6px;
+            margin-bottom: 12px;
+        }
+
+        .tab-btn {
+            padding: 7px 16px;
+            border-radius: 8px 8px 0 0;
+            border: 1px solid #d4dce4;
+            border-bottom: none;
+            background: #eef2f6;
+            color: #55637a;
+            font-size: 0.88em;
+            font-weight: 600;
+            cursor: pointer;
+            font-family: inherit;
+        }
+
+        .tab-btn.active {
+            background: #fff;
+            color: #1f3a52;
+            border-color: #c5d0dc;
+        }
+
+        .chip-row {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 6px;
+            align-items: center;
+            margin-bottom: 10px;
+        }
+
+        .chip {
+            padding: 5px 14px;
+            border-radius: 20px;
+            border: 1px solid #c5d0dc;
+            background: #fff;
+            font-size: 0.83em;
+            cursor: pointer;
+            font-family: inherit;
+            color: #55637a;
+        }
+
+        .chip.active {
+            background: #1f3a52;
+            color: #fff;
+            border-color: #1f3a52;
+        }
+
+        .search-box {
+            padding: 7px 12px;
+            border: 1px solid #c5d0dc;
+            border-radius: 8px;
+            font-size: 0.88em;
+            font-family: inherit;
+            min-width: 220px;
+            flex: 1;
+            max-width: 340px;
+        }
+
+        .table-wrap { overflow-x: auto; }
+
+        table.data {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 0.83em;
+        }
+
+        table.data th {
+            background: #f0f4f8;
+            color: #1f3a52;
+            padding: 8px 8px;
+            text-align: right;
+            border-bottom: 2px solid #d4dce4;
+            cursor: pointer;
+            user-select: none;
+            white-space: nowrap;
+        }
+
+        table.data th:hover { background: #e2eaf2; }
+
+        table.data td {
+            padding: 7px 8px;
+            border-bottom: 1px solid #ecf0f4;
+            vertical-align: top;
+        }
+
+        table.data tbody tr.row-main { cursor: pointer; }
+
+        table.data tbody tr.row-main:hover { background: #f4f8fb; }
+
+        tr.detail-row td {
+            background: #f8fafc;
+            padding: 10px 16px;
+            font-size: 0.95em;
+        }
+
+        .detail-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+            gap: 6px 18px;
+        }
+
+        .detail-grid .dk { color: #8896a8; font-size: 0.85em; }
+
+        .badge {
+            display: inline-block;
+            padding: 2px 10px;
+            border-radius: 12px;
+            font-size: 0.85em;
+            font-weight: 700;
+            white-space: nowrap;
+        }
+
+        .badge-pass { background: #e2f3e6; color: #1c7c3a; }
+        .badge-rejected { background: #fbe4e2; color: #b3271e; }
+        .badge-unverified { background: #fdf0d3; color: #9a6a00; }
+
+        .empty-state {
+            text-align: center;
+            padding: 34px 16px;
+            color: #8896a8;
+            font-size: 0.95em;
+            background: #f8fafc;
+            border-radius: 8px;
+            border: 1px dashed #c5d0dc;
+        }
+
+        tr.highlands-row td { background: #fdf6e3; }
+
+        .hl-note { color: #9a6a00; font-size: 0.82em; font-weight: 600; }
+
+        /* pin modal */
+        .pin-modal {
+            display: none;
+            position: fixed;
+            inset: 0;
+            background: rgba(0,0,0,0.5);
+            justify-content: center;
+            align-items: center;
+            z-index: 999;
+        }
+
+        .pin-modal.show { display: flex; }
+
+        .pin-content {
+            background: white;
+            border-radius: 16px;
+            padding: 24px;
+            text-align: center;
+            min-width: 280px;
+        }
+
+        .pin-content h2 { margin-bottom: 12px; color: #333; }
+
+        .pin-content input {
+            padding: 10px 14px;
+            font-size: 1.1em;
+            border: 2px solid #ddd;
+            border-radius: 10px;
+            text-align: center;
+            width: 80%;
+            margin-bottom: 12px;
+        }
+
+        .pin-content button {
+            padding: 8px 24px;
+            border-radius: 10px;
+            border: none;
+            background: #1f3a52;
+            color: white;
+            font-size: 1em;
+            font-weight: 600;
+            cursor: pointer;
+        }
+
+        .pin-error {
+            color: #c62828;
+            font-size: 0.85em;
+            margin-top: 8px;
+        }
+
+        .loading { text-align: center; padding: 40px; color: #8896a8; }
+
+        @media (max-width: 640px) {
+            .header-bar h1 { font-size: 1.1em; }
+            .step-arrow { display: none; }
+            .cfg-grid { grid-template-columns: 1fr; }
+        }
+    </style>
+</head>
+<body>
+    <div class="header-bar">
+        <h1>🏞️ סוכן רכישת קרקעות — פלורידה</h1>
+        <div class="caption">סביבת עבודה עצמאית לסוכן הקרקעות בלבד — סינון חלקות, סריקת מחוזות, מודעות וסנכרון Google Sheets</div>
+    </div>
+
+    <div class="page">
+        <!-- pipeline explanation -->
+        <details class="section" id="sec-pipeline">
+            <summary>? איך הסוכן עובד — צינור העיבוד</summary>
+            <div class="section-body">
+                <div class="pipeline" id="pipeline-strip"></div>
+                <div class="note-box">
+                    כל החישובים והסינון הם Python דטרמיניסטי — עלות LLM בסינון עצמו: 0$.
+                    ה-LLM נכנס רק לבדיקת red flags טקסטואליים במודעות שעברו הכל, בלי חישובי מספרים.
+                </div>
+            </div>
+        </details>
+
+        <!-- status & actions -->
+        <details class="section" open id="sec-status">
+            <summary>סטטוס ופעולות</summary>
+            <div class="section-body">
+                <div id="jobs-box"><div class="loading">טוען סטטוס...</div></div>
+                <div class="counts-line" id="counts-line"></div>
+                <div class="btn-row" id="actions-row"></div>
+                <div class="btn-row" id="downloads-row"></div>
+            </div>
+        </details>
+
+        <!-- buy box config -->
+        <details class="section" open id="sec-config">
+            <summary>פרמטרי סינון (Buy-Box)</summary>
+            <div class="section-body">
+                <div class="cfg-grid" id="cfg-grid"><div class="loading">טוען פרמטרים...</div></div>
+                <div class="env-note" id="cfg-env-note"></div>
+            </div>
+        </details>
+
+        <!-- parcels table -->
+        <details class="section" open id="sec-parcels">
+            <summary>טבלת חלקות Highlands</summary>
+            <div class="section-body">
+                <div class="tab-row">
+                    <button class="tab-btn active" id="tab-audit">ביקורת מלאה (כל החלקות)</button>
+                    <button class="tab-btn" id="tab-clean">מוכנים לדיוור (אחרי איחוד בעלים)</button>
+                </div>
+                <div class="chip-row" id="chip-row"></div>
+                <div class="table-wrap" id="parcels-box"><div class="loading">טוען חלקות...</div></div>
+            </div>
+        </details>
+
+        <!-- counties -->
+        <details class="section" open id="sec-counties">
+            <summary>דירוג מחוזות פלורידה</summary>
+            <div class="section-body">
+                <div class="table-wrap" id="counties-box"><div class="loading">טוען דירוג מחוזות...</div></div>
+            </div>
+        </details>
+
+        <!-- listings -->
+        <details class="section" id="sec-listings">
+            <summary>מודעות (Listings)</summary>
+            <div class="section-body">
+                <div class="table-wrap" id="listings-box"><div class="loading">טוען מודעות...</div></div>
+            </div>
+        </details>
+    </div>
+
+    <div class="pin-modal" id="pin-modal">
+        <div class="pin-content">
+            <h2>קוד כניסה</h2>
+            <input type="password" id="pin-input" placeholder="קוד כניסה" inputmode="numeric" pattern="[0-9]*" maxlength="10">
+            <button id="pin-submit">כניסה</button>
+            <p class="pin-error" id="pin-error"></p>
+        </div>
+    </div>
+
+    <script>
+        // ---------- helpers ----------
+        function el(tag, cls, text) {
+            var e = document.createElement(tag);
+            if (cls) e.className = cls;
+            if (text != null) e.textContent = text;
+            return e;
+        }
+
+        function getPin() { return localStorage.getItem('app_pin') || ''; }
+
+        function pinHeaders() {
+            var pin = getPin();
+            return pin ? { 'x-app-pin': pin } : {};
+        }
+
+        function showPinModal(msg) {
+            var modal = document.getElementById('pin-modal');
+            modal.classList.add('show');
+            document.getElementById('pin-error').textContent = msg || '';
+        }
+
+        var AUTH_BLOCK = false;
+
+        async function apiFetch(url, options) {
+            var headers = Object.assign({}, pinHeaders(), (options && options.headers) || {});
+            var resp = await fetch(url, Object.assign({}, options, { headers: headers }));
+            if (resp.status === 401) {
+                localStorage.removeItem('app_pin');
+                showPinModal('קוד שגוי, נסה שוב');
+                AUTH_BLOCK = true;
+                throw new Error('PIN required');
+            }
+            if (resp.status === 403) {
+                showPinModal('נדרש קוד של הורה/מנהל כדי לצפות בעמוד זה');
+                AUTH_BLOCK = true;
+                throw new Error('parent/admin PIN required');
+            }
+            return resp;
+        }
+
+        async function submitPin() {
+            var pin = document.getElementById('pin-input').value.trim();
+            if (!pin) return;
+            try {
+                var resp = await fetch('/api/ping', { method: 'GET', headers: { 'x-app-pin': pin } });
+                if (resp.ok) {
+                    localStorage.setItem('app_pin', pin);
+                    document.getElementById('pin-modal').classList.remove('show');
+                    document.getElementById('pin-input').value = '';
+                    AUTH_BLOCK = false;
+                    loadAll();
+                } else {
+                    document.getElementById('pin-error').textContent = 'קוד שגוי, נסה שוב';
+                }
+            } catch (e) {
+                document.getElementById('pin-error').textContent = 'שגיאת רשת';
+            }
+        }
+
+        document.getElementById('pin-submit').addEventListener('click', submitPin);
+        document.getElementById('pin-input').addEventListener('keypress', function (e) {
+            if (e.key === 'Enter') submitPin();
+        });
+
+        function fmtTs(ts) {
+            if (!ts) return '';
+            try { return new Date(ts).toLocaleString('he-IL'); }
+            catch (e) { return String(ts); }
+        }
+
+        function fmtNum(n, digits) {
+            if (n == null || isNaN(n)) return '—';
+            return Number(n).toLocaleString('en-US',
+                digits != null ? { maximumFractionDigits: digits } : {});
+        }
+
+        function fmtMoney(n) {
+            if (n == null || isNaN(n)) return '—';
+            return '$' + Number(n).toLocaleString('en-US', { maximumFractionDigits: 0 });
+        }
+
+        // ---------- pipeline strip (static content) ----------
+        var PIPELINE_STEPS = [
+            ['קלט', 'רשומות FDOR/מחוז + תיבת מודעות (listings_inbox.csv)'],
+            ['זיהוי חלקה', 'צנטروיד מהמפה הממשלתית (Florida Statewide Cadastral)'],
+            ['וטו Buy-Box', 'וטו קשיח — מחיר/גודל/HOA/SID/תשתיות'],
+            ['מחוז הצפה וביצות', 'FEMA FLD_ZONE + NWI — פסילה מיידית'],
+            ['שיפוע', 'שיפוע מ-USGS EPQS ב-5 נקודות סביב הצנטروיד'],
+            ['איחוד בעלים', 'איחוד לפי כתובת דיוור — חיסכון בדואר'],
+            ['red flags ב-LLM', 'רק לשרידים — בלי חישובי מספרים'],
+            ['סנכרון Sheets', 'לפני טריגר Gemini של 08:30'],
+        ];
+
+        (function renderPipeline() {
+            var strip = document.getElementById('pipeline-strip');
+            PIPELINE_STEPS.forEach(function (step, i) {
+                var card = el('div', 'step-card');
+                var head = el('div');
+                head.appendChild(el('span', 'step-num', String(i + 1)));
+                head.appendChild(el('span', 'step-title', step[0]));
+                card.appendChild(head);
+                card.appendChild(el('div', '', step[1]));
+                strip.appendChild(card);
+                if (i < PIPELINE_STEPS.length - 1) {
+                    strip.appendChild(el('span', 'step-arrow', '←'));
+                }
+            });
+        })();
+
+        // ---------- status & actions ----------
+        var LAND_POLL_TIMER = null;
+        var LAND_MSG = '';
+
+        var JOB_LABELS = [
+            ['highlands_filter', 'סינון Highlands'],
+            ['listings', 'מודעות'],
+            ['county_scan', 'סריקת מחוזות'],
+            ['sheets_sync', 'סנכרון Sheets'],
+            ['nightly', 'ריצת לילה'],
+        ];
+
+        var STATUS_HE = {
+            ok: 'הצליח', error: 'שגיאה', running: 'רץ כעת',
+            skipped: 'דולג', interrupted: 'הופסק', idle: 'לא הורץ',
+        };
+
+        function jobLine(jobs, name, label) {
+            var job = (jobs || {})[name] || {};
+            var line = el('div', 'job-line');
+            var st = job.status || 'idle';
+            var stSpan = el('span', 'st-' + st, STATUS_HE[st] || st);
+            line.appendChild(el('strong', '', label + ': '));
+            line.appendChild(stSpan);
+            if (job.finished_at) line.appendChild(document.createTextNode(' · ' + fmtTs(job.finished_at)));
+            if (job.error) line.appendChild(document.createTextNode(' · ' + job.error));
+            if (job.counts && job.counts.reason) line.appendChild(document.createTextNode(' · ' + job.counts.reason));
+            return line;
+        }
+
+        function countsLine(jobs) {
+            var counts = ((jobs || {}).highlands_filter || {}).counts || {};
+            var sync = ((jobs || {}).sheets_sync || {}).counts || {};
+            if (!Object.keys(counts).length) return '';
+            var parts = [
+                'נסרקו: ' + (counts.scanned || 0),
+                'עברו: ' + (counts.passed || 0),
+                'נדחו — הצפה: ' + (counts.rejected_flood || 0),
+                'ביצות: ' + (counts.rejected_wetland || 0),
+                'שיפוע: ' + (counts.rejected_slope || 0),
+                'אחר: ' + (counts.rejected_other || 0),
+                'לא מאומת: ' + (counts.unverified || 0),
+                'אחרי איחוד בעלים: ' + (counts.deduped_owners || 0),
+                'sheets tab1: ' + ((sync.tab1 || {}).inserted || 0),
+                'sheets tab4: ' + ((sync.tab4 || {}).inserted || 0),
+            ];
+            if (counts.time_budget_hit) parts.push('⚠ הוגע תקציב הזמן');
+            return parts.join(' · ');
+        }
+
+        async function landRun(url) {
+            try {
+                var resp = await apiFetch(url, { method: 'POST' });
+                if (resp.status === 409) {
+                    var body = {};
+                    try { body = await resp.json(); } catch (e) {}
+                    LAND_MSG = 'משימה כבר רצה: ' + (body.detail || '409');
+                } else {
+                    LAND_MSG = '';
+                }
+            } catch (e) {
+                if (e.message.indexOf('PIN') === -1) LAND_MSG = 'הבקשה נכשלה';
+            }
+            loadStatus();
+        }
+
+        async function landDownload(name, filename) {
+            try {
+                var resp = await apiFetch('/api/land/download/' + name);
+                if (!resp.ok) return;
+                var blob = await resp.blob();
+                var url = URL.createObjectURL(blob);
+                var a = document.createElement('a');
+                a.href = url;
+                a.download = filename;
+                document.body.appendChild(a);
+                a.click();
+                a.remove();
+                URL.revokeObjectURL(url);
+            } catch (e) { /* ignore */ }
+        }
+
+        var ACTIONS = [
+            ['Highlands Pre-Mail Filter', '/api/land/run-highlands-filter'],
+            ['FL 67-County Scan', '/api/land/scan-fl-counties'],
+            ['Sync to Google Sheet', '/api/land/sync-sheets'],
+        ];
+
+        var DOWNLOADS = [
+            ['highlands_clean', 'clean csv'],
+            ['highlands_audit', 'audit csv'],
+            ['top5_summary', 'top5 md'],
+            ['counties_ranked', 'ranked csv'],
+        ];
+
+        var DOWNLOAD_FILES = {
+            highlands_clean: 'highlands_pilot_nonsid_clean.csv',
+            highlands_audit: 'highlands_pilot_nonsid_filter_audit.csv',
+            top5_summary: 'FL_TOP5_COUNTIES_SUMMARY.md',
+            counties_ranked: 'fl_counties_ranked.csv',
+        };
+
+        function renderStatus(data) {
+            var box = document.getElementById('jobs-box');
+            box.textContent = '';
+            var jobs = data.jobs || {};
+            JOB_LABELS.forEach(function (pair) {
+                box.appendChild(jobLine(jobs, pair[0], pair[1]));
+            });
+            if (LAND_MSG) box.appendChild(el('div', 'job-line', LAND_MSG));
+            document.getElementById('counts-line').textContent = countsLine(jobs);
+
+            var actRow = document.getElementById('actions-row');
+            actRow.textContent = '';
+            ACTIONS.forEach(function (pair) {
+                var b = el('button', 'btn', pair[0]);
+                b.addEventListener('click', function () { landRun(pair[1]); });
+                actRow.appendChild(b);
+            });
+
+            var dlRow = document.getElementById('downloads-row');
+            dlRow.textContent = '';
+            DOWNLOADS.forEach(function (pair) {
+                var b = el('button', 'btn secondary', '⬇ ' + DOWNLOAD_FILES[pair[0]]);
+                b.disabled = !(data.downloads || {})[pair[0]];
+                b.addEventListener('click', function () { landDownload(pair[0], DOWNLOAD_FILES[pair[0]]); });
+                dlRow.appendChild(b);
+            });
+        }
+
+        async function loadStatus() {
+            try {
+                var resp = await apiFetch('/api/land/status');
+                if (!resp.ok) throw new Error('HTTP ' + resp.status);
+                var data = await resp.json();
+                renderStatus(data);
+                var running = Object.keys(data.jobs || {}).some(function (j) {
+                    return data.jobs[j] && data.jobs[j].status === 'running';
+                });
+                if (running && !LAND_POLL_TIMER) {
+                    LAND_POLL_TIMER = setInterval(loadStatus, 5000);
+                } else if (!running && LAND_POLL_TIMER) {
+                    clearInterval(LAND_POLL_TIMER);
+                    LAND_POLL_TIMER = null;
+                }
+            } catch (e) {
+                if (e.message === 'PIN required' || e.message.indexOf('parent') === 0) return;
+                var box = document.getElementById('jobs-box');
+                box.textContent = '';
+                box.appendChild(el('div', 'empty-state', 'לא ניתן לטעון סטטוס'));
+            }
+        }
+
+        // ---------- buy-box config ----------
+        function cfgCard(title, rows) {
+            var card = el('div', 'cfg-card');
+            card.appendChild(el('h4', '', title));
+            rows.forEach(function (pair) {
+                var row = el('div', 'cfg-row');
+                row.appendChild(el('span', 'k', pair[0]));
+                row.appendChild(el('span', 'v', pair[1]));
+                card.appendChild(row);
+            });
+            return card;
+        }
+
+        async function loadConfig() {
+            var grid = document.getElementById('cfg-grid');
+            try {
+                var resp = await apiFetch('/api/land/config');
+                if (!resp.ok) throw new Error('HTTP ' + resp.status);
+                var cfg = await resp.json();
+                var bb = cfg.buy_box || {};
+                var fin = cfg.finance || {};
+                var flags = cfg.flags || {};
+                var inputs = cfg.inputs || {};
+                grid.textContent = '';
+
+                grid.appendChild(cfgCard('מחיר והצעה', [
+                    ['טווח הצעה', fmtMoney(bb.offer_min) + '–' + fmtMoney(bb.offer_max)],
+                    ['מקסימום מחיר מבוקש', fmtMoney(bb.max_asking)],
+                    ['טווח FMV', fmtMoney(bb.fmv_min) + '–' + fmtMoney(bb.fmv_max)],
+                    ['אחוזי הצעה מ-FMV', Math.round((bb.offer_pct_min || 0) * 100) + '%–' +
+                        Math.round((bb.offer_pct_max || 0) * 100) + '% (יעד ' +
+                        Math.round((bb.offer_pct_target || 0) * 100) + '%)'],
+                    ['עלות סגירה', fmtMoney(bb.closing_cost)],
+                ]));
+
+                grid.appendChild(cfgCard('מגרש', [
+                    ['אחוזה (acre)', (bb.acres_min || 0) + '–' + (bb.acres_max || 0)],
+                    ['שיפוע מקסימלי', (bb.max_slope_pct || 0) + '%'],
+                ]));
+
+                grid.appendChild(cfgCard('וטו סביבתי', [
+                    ['מחוזות הצפה חסומים', (cfg.flood_veto_zones || []).join(', ')],
+                    ['ביצות NWI', 'כל חפיפה = פסילה'],
+                    ['SFHA', 'סימון T = פסילה'],
+                ]));
+
+                grid.appendChild(cfgCard('תשתיות ועלויות', [
+                    ['HOA שנתי מקסימלי', fmtMoney(bb.max_hoa_annual)],
+                    ['tap/septic מקסימלי', fmtMoney(bb.max_tap_septic)],
+                    ['חציוני בתים בחצי מייל', 'מעל ' + fmtMoney(bb.min_median_home_value)],
+                    ['כביש סלול + חשמל', 'חובה'],
+                    ['land bank בבלוק', 'וטו'],
+                    ['SID/CDD', 'חובה או לא מתומחר = וטו'],
+                ]));
+
+                grid.appendChild(cfgCard('מימון מוכר (FIRPTA)', [
+                    ['רצפת מקדמה', Math.round((fin.min_down_pct || 0) * 100) + '%'],
+                    ['מקדמה ברירת מחדל', Math.round((fin.default_down_pct || 0) * 100) + '%'],
+                    ['ריבית שנתית', ((fin.annual_rate || 0) * 100).toFixed(1) + '%'],
+                    ['טווח תקופה', ((fin.term_months_range || [36, 60])[0] / 12) + '–' +
+                        ((fin.term_months_range || [36, 60])[1] / 12) + ' שנים'],
+                    ['שיעור FIRPTA', Math.round((fin.firpta_rate || 0) * 100) + '%'],
+                    ['פרמיית מחיר מכר', '×' + (fin.sf_price_premium || 0)],
+                ]));
+
+                grid.appendChild(cfgCard('תשתית ריצה', [
+                    ['Google Sheets', flags.sheets_configured ? 'מוגדר' : 'לא מוגדר'],
+                    ['סנכרון טאב 4', flags.tab4_enabled ? 'פעיל' : 'כבוי'],
+                    ['OpenAI', flags.openai_configured ? 'מוגדר' : 'לא מוגדר'],
+                    ['ריצת לילה', flags.nightly_enabled ? 'פעילה — ' + (flags.nightly_hour_utc || 5) + ':00 UTC' : 'כבויה'],
+                    ['תקציב סינון לילי', (flags.filter_budget_min || 15) + ' דקות'],
+                    ['תיבת מודעות', inputs.listings_inbox ? 'קיימת' : 'חסרה'],
+                    ['תיקיית FDOR', inputs.fdor_dir ? 'קיימת' : 'חסרה'],
+                    ['שורות seed (pilot400)', fmtNum(inputs.seed_rows_pilot400)],
+                ]));
+
+                var note = document.getElementById('cfg-env-note');
+                note.textContent = 'עקיפות env: LAND_SF_PRICE_PREMIUM (פרמיית מחיר) · LAND_NIGHTLY_ENABLED / LAND_NIGHTLY_HOUR_UTC / LAND_NIGHTLY_FILTER_BUDGET_MIN (ריצת לילה) · GOOGLE_SERVICE_ACCOUNT_JSON (Sheets) · LAND_TAB4_SYNC_ENABLED (טאב 4) · OPENAI_API_KEY (red flags) · LAND_DATA_DIR / LAND_OUTPUT_DIR (נתיבים)' +
+                    ((cfg.buy_box_overrides || []).length ? ' · עקיפות buy-box למחוזות: ' + cfg.buy_box_overrides.join(', ') : '');
+            } catch (e) {
+                if (e.message === 'PIN required' || e.message.indexOf('parent') === 0) return;
+                grid.textContent = '';
+                grid.appendChild(el('div', 'empty-state', 'לא ניתן לטעון פרמטרים'));
+            }
+        }
+
+        // ---------- parcels ----------
+        var parcelsState = {
+            source: 'audit',
+            rows: [],
+            counts: {},
+            filter: 'all',
+            search: '',
+            sortKey: 'par',
+            sortDir: 1,
+            expanded: {},
+        };
+
+        var STATUS_FILTER = [
+            ['all', 'הכול'],
+            ['PASS', 'עברו'],
+            ['REJECTED', 'נדחו'],
+            ['UNVERIFIED', 'לא מאומת'],
+        ];
+
+        var PARCEL_COLS = [
+            ['par_display', 'חלקה'],
+            ['nbr', 'שכונה'],
+            ['owner', 'בעלים'],
+            ['just', 'שווי'],
+            ['acres', 'אחוזה'],
+            ['fld_zone', 'מחוז הצפה'],
+            ['wetland_type', 'ביצות'],
+            ['slope_pct', 'שיפוע %'],
+            ['status', 'סטטוס'],
+            ['reasons', 'סיבה'],
+        ];
+
+        function statusBadge(status) {
+            if (status === 'PASS') return el('span', 'badge badge-pass', 'עברה');
+            if (status === 'UNVERIFIED') return el('span', 'badge badge-unverified', 'לא מאומתת');
+            return el('span', 'badge badge-rejected', 'נדחתה');
+        }
+
+        function filteredRows() {
+            var rows = parcelsState.rows.filter(function (r) {
+                if (parcelsState.filter !== 'all' && r.status !== parcelsState.filter) return false;
+                var q = parcelsState.search.trim().toLowerCase();
+                if (q) {
+                    var hay = [r.par, r.par_display, r.owner, r.nbr, r.situs_address]
+                        .join(' ').toLowerCase();
+                    if (hay.indexOf(q) === -1) return false;
+                }
+                return true;
+            });
+            var key = parcelsState.sortKey, dir = parcelsState.sortDir;
+            rows.sort(function (a, b) {
+                var va = a[key], vb = b[key];
+                if (key === 'reasons') { va = (va || []).join(';'); vb = (vb || []).join(';'); }
+                if (va == null) return 1;
+                if (vb == null) return -1;
+                if (typeof va === 'number' && typeof vb === 'number') return (va - vb) * dir;
+                return String(va).localeCompare(String(vb)) * dir;
+            });
+            return rows;
+        }
+
+        function renderChips() {
+            var row = document.getElementById('chip-row');
+            row.textContent = '';
+            var counts = parcelsState.counts || {};
+            var countFor = {
+                all: counts.total || 0,
+                PASS: counts.pass || 0,
+                REJECTED: counts.rejected || 0,
+                UNVERIFIED: counts.unverified || 0,
+            };
+            STATUS_FILTER.forEach(function (pair) {
+                var chip = el('button', 'chip' + (parcelsState.filter === pair[0] ? ' active' : ''),
+                    pair[1] + ' (' + countFor[pair[0]] + ')');
+                chip.addEventListener('click', function () {
+                    parcelsState.filter = pair[0];
+                    renderParcels();
+                });
+                row.appendChild(chip);
+            });
+            var search = el('input', 'search-box');
+            search.type = 'search';
+            search.placeholder = 'חיפוש חלקה / בעלים / שכונה / כתובת...';
+            search.value = parcelsState.search;
+            search.addEventListener('input', function () {
+                parcelsState.search = search.value;
+                renderParcelsTable();
+            });
+            row.appendChild(search);
+        }
+
+        function detailRow(r, colspan) {
+            var tr = el('tr', 'detail-row');
+            var td = el('td');
+            td.colSpan = colspan;
+            var grid = el('div', 'detail-grid');
+            function item(k, v) {
+                var d = el('div');
+                d.appendChild(el('span', 'dk', k + ': '));
+                d.appendChild(document.createTextNode(v || '—'));
+                grid.appendChild(d);
+            }
+            item('כתובת דיוור', [r.addr1, r.addr2, r.city, r.state, r.zip]
+                .filter(function (s) { return s; }).join(', '));
+            item('כתובת הנכס (situs)', r.situs_address);
+            item('lat/lng', (r.lat != null && r.lng != null) ? r.lat + ', ' + r.lng : '—');
+            item('חלקה גולמית', r.par);
+            if (parcelsState.source === 'clean') {
+                item('מספר חלקות באשכול', String(r.parcel_count || 1));
+                item('כל החלקות', r.all_parcels);
+                item('שווי כולל', fmtMoney(r.total_just_value));
+            }
+            if (r.unverified_detail) item('פירוט אי-אימות', r.unverified_detail);
+            if ((r.unverified || []).length) item('שדות לא מאומתים', r.unverified.join(', '));
+            if ((r.reasons || []).length) item('סיבות', r.reasons.join(', '));
+            td.appendChild(grid);
+            tr.appendChild(td);
+            return tr;
+        }
+
+        function renderParcelsTable() {
+            var box = document.getElementById('parcels-box');
+            box.textContent = '';
+            var rows = filteredRows();
+            if (!parcelsState.rows.length) {
+                box.appendChild(el('div', 'empty-state',
+                    "טרם הורצה סריקה — לחץ 'Highlands Pre-Mail Filter'"));
+                return;
+            }
+            if (!rows.length) {
+                box.appendChild(el('div', 'empty-state', 'אין תוצאות לסינון הנוכחי'));
+                return;
+            }
+            var table = el('table', 'data');
+            var thead = el('thead');
+            var htr = el('tr');
+            PARCEL_COLS.forEach(function (col) {
+                var th = el('th', '', col[1] +
+                    (parcelsState.sortKey === col[0] ? (parcelsState.sortDir === 1 ? ' ▲' : ' ▼') : ''));
+                th.addEventListener('click', function () {
+                    if (parcelsState.sortKey === col[0]) {
+                        parcelsState.sortDir *= -1;
+                    } else {
+                        parcelsState.sortKey = col[0];
+                        parcelsState.sortDir = 1;
+                    }
+                    renderParcelsTable();
+                });
+                htr.appendChild(th);
+            });
+            thead.appendChild(htr);
+            table.appendChild(thead);
+
+            var tbody = el('tbody');
+            rows.forEach(function (r, idx) {
+                var tr = el('tr', 'row-main');
+                var vals = [
+                    r.par_display, r.nbr, r.owner, fmtMoney(r.just),
+                    r.acres != null ? fmtNum(r.acres, 2) : '—',
+                    r.fld_zone || '—', r.wetland_type || '—',
+                    r.slope_pct != null ? fmtNum(r.slope_pct, 1) : '—',
+                ];
+                vals.forEach(function (v) { tr.appendChild(el('td', '', v)); });
+                var stTd = el('td');
+                stTd.appendChild(statusBadge(r.status));
+                tr.appendChild(stTd);
+                tr.appendChild(el('td', '', (r.reasons || []).join('; ') || ''));
+                tr.addEventListener('click', function () {
+                    parcelsState.expanded[idx] = !parcelsState.expanded[idx];
+                    renderParcelsTable();
+                });
+                tbody.appendChild(tr);
+                if (parcelsState.expanded[idx]) {
+                    tbody.appendChild(detailRow(r, PARCEL_COLS.length));
+                }
+            });
+            table.appendChild(tbody);
+            box.appendChild(table);
+        }
+
+        function renderParcels() {
+            renderChips();
+            renderParcelsTable();
+        }
+
+        async function loadParcels() {
+            try {
+                var resp = await apiFetch('/api/land/parcels?source=' + parcelsState.source);
+                if (!resp.ok) throw new Error('HTTP ' + resp.status);
+                var data = await resp.json();
+                parcelsState.rows = data.rows || [];
+                parcelsState.counts = data.counts || {};
+                parcelsState.expanded = {};
+                renderParcels();
+            } catch (e) {
+                if (e.message === 'PIN required' || e.message.indexOf('parent') === 0) return;
+                var box = document.getElementById('parcels-box');
+                box.textContent = '';
+                box.appendChild(el('div', 'empty-state', 'לא ניתן לטעון חלקות'));
+            }
+        }
+
+        document.getElementById('tab-audit').addEventListener('click', function () {
+            parcelsState.source = 'audit';
+            document.getElementById('tab-audit').classList.add('active');
+            document.getElementById('tab-clean').classList.remove('active');
+            loadParcels();
+        });
+        document.getElementById('tab-clean').addEventListener('click', function () {
+            parcelsState.source = 'clean';
+            document.getElementById('tab-clean').classList.add('active');
+            document.getElementById('tab-audit').classList.remove('active');
+            loadParcels();
+        });
+
+        // ---------- counties ----------
+        var COUNTY_COLS = [
+            ['county', 'מחוז'],
+            ['co_no', 'CO_NO'],
+            ['score', 'ציון'],
+            ['active_vacant_supply', 'היצע מגרשים'],
+            ['monthly_qualified_sales', 'מכירות/חודש'],
+            ['sell_through_pct', 'sell-through %'],
+            ['flips_since_2023', 'פליפים מ-2023'],
+            ['median_buy', 'חציוני קנייה'],
+            ['median_sell', 'חציוני מכירה'],
+            ['median_gross_profit', 'רווח גולמי חציוני'],
+            ['sid_cdd_risk_pct', 'סיכון SID/CDD %'],
+        ];
+
+        async function loadCounties() {
+            var box = document.getElementById('counties-box');
+            try {
+                var resp = await apiFetch('/api/land/counties');
+                if (!resp.ok) throw new Error('HTTP ' + resp.status);
+                var data = await resp.json();
+                box.textContent = '';
+                if (!data.rows || !data.rows.length) {
+                    box.appendChild(el('div', 'empty-state', 'טרם הורצה סריקת מחוזות'));
+                    return;
+                }
+                var table = el('table', 'data');
+                var thead = el('thead');
+                var htr = el('tr');
+                COUNTY_COLS.forEach(function (col) { htr.appendChild(el('th', '', col[1])); });
+                thead.appendChild(htr);
+                table.appendChild(thead);
+                var tbody = el('tbody');
+                data.rows.forEach(function (r) {
+                    var isHl = (r.county || '').toLowerCase() === 'highlands';
+                    var tr = el('tr', isHl ? 'highlands-row' : '');
+                    COUNTY_COLS.forEach(function (col) {
+                        var v = r[col[0]];
+                        var td = el('td');
+                        if (col[0] === 'county') {
+                            td.appendChild(document.createTextNode(v));
+                            if (isHl) {
+                                td.appendChild(document.createTextNode(' '));
+                                td.appendChild(el('span', 'hl-note', '(המחוז הנוכחי — מוחרג מהטופ-5)'));
+                            }
+                        } else if (['median_buy', 'median_sell', 'median_gross_profit'].indexOf(col[0]) !== -1) {
+                            td.textContent = fmtMoney(v);
+                        } else if (['score', 'monthly_qualified_sales', 'sell_through_pct', 'sid_cdd_risk_pct'].indexOf(col[0]) !== -1) {
+                            td.textContent = fmtNum(v, 2) + (r.sid_cdd_risk_flag && col[0] === 'sid_cdd_risk_pct' ? ' ⚠' : '');
+                        } else {
+                            td.textContent = fmtNum(v);
+                        }
+                        tr.appendChild(td);
+                    });
+                    tbody.appendChild(tr);
+                });
+                table.appendChild(tbody);
+                box.appendChild(table);
+            } catch (e) {
+                if (e.message === 'PIN required' || e.message.indexOf('parent') === 0) return;
+                box.textContent = '';
+                box.appendChild(el('div', 'empty-state', 'לא ניתן לטעון דירוג מחוזות'));
+            }
+        }
+
+        // ---------- listings ----------
+        var LISTING_STATUS_HE = {
+            PASS: 'עברה', REJECTED: 'נדחתה', UNVERIFIED: 'לא מאומתת',
+            HELD_RED_FLAG: 'red flag — מושהית',
+        };
+
+        async function loadListings() {
+            var box = document.getElementById('listings-box');
+            try {
+                var resp = await apiFetch('/api/land/listings');
+                if (!resp.ok) throw new Error('HTTP ' + resp.status);
+                var data = await resp.json();
+                box.textContent = '';
+                if (!data.rows || !data.rows.length) {
+                    box.appendChild(el('div', 'empty-state',
+                        'אין מודעות — הוסף שורות לקובץ data/land/listings_inbox.csv והרץ את הסוכן'));
+                    return;
+                }
+                var table = el('table', 'data');
+                var thead = el('thead');
+                var htr = el('tr');
+                ['כתובת', 'עיר/מדינה', 'אחוזה', 'מבוקש', 'FMV', 'הצעה שלנו', 'סטטוס', 'סיבות / red flags']
+                    .forEach(function (h) { htr.appendChild(el('th', '', h)); });
+                thead.appendChild(htr);
+                table.appendChild(thead);
+                var tbody = el('tbody');
+                data.rows.forEach(function (r) {
+                    var tr = el('tr');
+                    tr.appendChild(el('td', '', r.address));
+                    tr.appendChild(el('td', '', r.city_state_zip));
+                    tr.appendChild(el('td', '', r.acres != null ? fmtNum(r.acres, 2) : '—'));
+                    tr.appendChild(el('td', '', fmtMoney(r.asking_price)));
+                    tr.appendChild(el('td', '', fmtMoney(r.lot_fmv)));
+                    tr.appendChild(el('td', '', fmtMoney(r.offer)));
+                    var stTd = el('td');
+                    stTd.appendChild(statusBadge(r.final_status === 'HELD_RED_FLAG' ? 'UNVERIFIED' : r.final_status));
+                    stTd.appendChild(document.createTextNode(' ' + (LISTING_STATUS_HE[r.final_status] || r.final_status)));
+                    tr.appendChild(stTd);
+                    var why = (r.reasons || []).concat((r.llm_flags || []).map(function (f) { return '⚑ ' + f; }));
+                    tr.appendChild(el('td', '', why.join('; ')));
+                    tbody.appendChild(tr);
+                });
+                table.appendChild(tbody);
+                box.appendChild(table);
+            } catch (e) {
+                if (e.message === 'PIN required' || e.message.indexOf('parent') === 0) return;
+                box.textContent = '';
+                box.appendChild(el('div', 'empty-state', 'לא ניתן לטעון מודעות'));
+            }
+        }
+
+        // ---------- boot ----------
+        function loadAll() {
+            if (AUTH_BLOCK) return;
+            loadStatus();
+            loadConfig();
+            loadParcels();
+            loadCounties();
+            loadListings();
+        }
+
+        async function boot() {
+            var stored = localStorage.getItem('app_pin');
+            if (!stored) {
+                showPinModal();
+                return;
+            }
+            try {
+                var resp = await fetch('/api/ping', { method: 'GET', headers: { 'x-app-pin': stored } });
+                if (resp.ok) { loadAll(); return; }
+                localStorage.removeItem('app_pin');
+            } catch (e) { /* fall through */ }
+            showPinModal();
+        }
+
+        boot();
+    </script>
+</body>
+</html>

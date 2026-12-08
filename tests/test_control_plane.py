@@ -140,7 +140,7 @@ async def test_list_agents_includes_built_ins(client, parent_headers):
     resp = await client.get("/api/control/agents", headers=parent_headers)
     assert resp.status_code == 200
     ids = {a["agent_id"] for a in resp.json()["agents"]}
-    assert ids == {"koko_math", "koko_english", "fitness", "nutrition", "meal_coach", "neuraltrader", "volatilityhunter", "orchestrator", "messenger", "data", "scout_ideas"}
+    assert ids == {"koko_math", "koko_english", "fitness", "nutrition", "meal_coach", "neuraltrader", "volatilityhunter", "orchestrator", "messenger", "data", "scout_ideas", "land_acquisitions"}
 
 
 async def test_child_only_sees_permitted_agents(client, child_headers):

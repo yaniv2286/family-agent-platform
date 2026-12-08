@@ -2071,6 +2071,7 @@
                 <div class="subject-card" data-admin-agent="meal_coach"><div class="icon" style="color:#0f766e"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" style="width:40px;height:40px"><path d="M3.5 13h17a8.5 8.5 0 0 1-17 0Z"/><path d="M12 10.6C12 6.6 15.2 3.8 20 3.8c.3 4.8-3.2 6.8-8 6.8Z"/><path d="M12 13v-2.4"/></svg></div><h3>סוכן התזונה</h3><p>סביבת מאמן — תכנון, אישור ופרסום תוכניות ארוחות</p></div>
                 <div class="subject-card" data-admin-agent="fitness"><div class="icon">💪</div><h3>סוכן כושר</h3><p>תוכניות אימון, הרגלים ומעקב התקדמות</p></div>
                 <div class="subject-card" data-admin-agent="neuraltrader"><div class="icon">📈</div><h3>NeuralTrader</h3><p>ביצועי תיק, החלטות AI וניהול סיכונים</p></div>
+                <div class="subject-card" data-admin-agent="land"><div class="icon">🏞️</div><h3>סוכן קרקעות</h3><p>סינון חלקות, סריקת מחוזות פלורידה וסנכרון ל-Google Sheets</p></div>
                 <div class="subject-card" data-admin-agent="logs"><div class="icon">📋</div><h3>לוגים וניטור</h3><p>יומן פעילות חי של כל הסוכנים</p></div>
             </div>
         </div>
@@ -9122,6 +9123,7 @@
             else if (adminAgent === 'fitness') openFitness();
             else if (adminAgent === 'neuraltrader') showScreen('trader');
             else if (adminAgent === 'logs') showScreen('agent-logs');
+            else if (adminAgent === 'land') window.location.href = '/land';
         });
         document.getElementById('agent-log-tabs').addEventListener('click', event => {
             const button = event.target.closest('[data-log-agent]');

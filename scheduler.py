@@ -20,6 +20,11 @@ SCOUT_DIGEST_ENABLED = os.getenv("SCOUT_DIGEST_ENABLED", "1") != "0"
 SCOUT_DIGEST_HOURS = os.getenv("SCOUT_DIGEST_HOURS", "8,20")
 SCOUT_DIGEST_MINUTE = os.getenv("SCOUT_DIGEST_MINUTE", "15")
 
+# Land Acquisitions nightly job (UTC; GIS handoff + optional sheets sync).
+LAND_NIGHTLY_ENABLED = os.getenv("LAND_NIGHTLY_ENABLED", "1") != "0"
+LAND_NIGHTLY_HOUR_UTC = os.getenv("LAND_NIGHTLY_HOUR_UTC", "5")
+LAND_NIGHTLY_MINUTE = os.getenv("LAND_NIGHTLY_MINUTE", "0")
+
 TIMEZONE_NAME = os.getenv("APP_TIMEZONE", "Asia/Jerusalem")
 LOCAL_TIMEZONE = ZoneInfo(TIMEZONE_NAME)
 
@@ -45,6 +50,16 @@ async def _scout_digest_job():
         await run_scout_digest()
     except Exception:
         logger.exception("Scout digest job failed")
+
+
+async def _land_nightly_job():
+    """Nightly land pipeline: Highlands filter, listings, sheets sync."""
+    try:
+        import asyncio
+        from agents.land_acquisitions.pipeline import run_nightly
+        await asyncio.to_thread(run_nightly)
+    except Exception:
+        logger.exception("Land acquisitions nightly job failed")
 
 
 def start_scheduler():
@@ -81,6 +96,19 @@ def start_scheduler():
             replace_existing=True,
             max_instances=1,
             misfire_grace_time=300,
+        )
+    if LAND_NIGHTLY_ENABLED:
+        scheduler.add_job(
+            _land_nightly_job,
+            trigger=CronTrigger(
+                hour=LAND_NIGHTLY_HOUR_UTC,
+                minute=LAND_NIGHTLY_MINUTE,
+                timezone=ZoneInfo("UTC"),
+            ),
+            id="land_acquisitions_nightly",
+            replace_existing=True,
+            max_instances=1,
+            misfire_grace_time=3600,
         )
     scheduler.start()
     logger.info(

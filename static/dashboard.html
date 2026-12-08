@@ -431,6 +431,8 @@
 
     <div class="control-center" id="control-center"></div>
 
+    <div class="control-center" id="land-panel" style="display:none"></div>
+
     <div class="pin-modal" id="pin-modal">
         <div class="pin-content">
             <h2>קוד כניסה</h2>
@@ -927,6 +929,7 @@
                     if (err) err.textContent = '';
                     loadDashboard();
                     loadControlCenter();
+                    loadLandPanel();
                 } else {
                     if (err) err.textContent = '\u05E7\u05D5\u05D3 \u05E9\u05D2\u05D5\u05D9, \u05E0\u05E1\u05D4 \u05E9\u05D5\u05D1';
                 }
@@ -940,11 +943,148 @@
             if (stored) {
                 try {
                     var resp = await fetch('/api/ping', { method: 'GET', headers: { 'x-app-pin': stored } });
-                    if (resp.ok) { loadDashboard(); loadControlCenter(); return; }
+                    if (resp.ok) { loadDashboard(); loadControlCenter(); loadLandPanel(); return; }
                 } catch (e) { /* fall through */ }
                 localStorage.removeItem('app_pin');
             }
             showPinModal();
+        }
+
+        var LAND_POLL_TIMER = null;
+
+        var LAND_MSG = '';
+
+        function landJobLine(jobs, name, label) {
+            var job = (jobs || {})[name] || {};
+            var line = el('div', 'profile-summary');
+            var text = label + ': ' + (job.status || 'idle');
+            if (job.finished_at) text += ' · ' + formatTimestamp(job.finished_at);
+            if (job.error) text += ' · ' + job.error;
+            if (job.counts && job.counts.reason) text += ' · ' + job.counts.reason;
+            line.textContent = text;
+            return line;
+        }
+
+        function landCountsLine(jobs) {
+            var counts = ((jobs || {}).highlands_filter || {}).counts || {};
+            var sync = ((jobs || {}).sheets_sync || {}).counts || {};
+            var parts = [
+                'scanned: ' + (counts.scanned || 0),
+                'flood: ' + (counts.rejected_flood || 0),
+                'wetlands: ' + (counts.rejected_wetland || 0),
+                'slope: ' + (counts.rejected_slope || 0),
+                'other: ' + (counts.rejected_other || 0),
+                'unverified: ' + (counts.unverified || 0),
+                'passed: ' + (counts.passed || 0),
+                'sheets tab1: ' + ((sync.tab1 || {}).inserted || 0),
+                'sheets tab4: ' + ((sync.tab4 || {}).inserted || 0),
+                'duplicates skipped: ' + ((sync.tab1 || {}).skipped_duplicates || 0),
+            ];
+            if (counts.time_budget_hit) parts.push('TIME BUDGET HIT');
+            return el('div', 'profile-summary', parts.join(' · '));
+        }
+
+        function landListingsLine(jobs) {
+            var counts = ((jobs || {}).listings || {}).counts || {};
+            if (!Object.keys(counts).length) return el('div', 'profile-summary', 'listings: no run yet');
+            var parts = [
+                'listings: ' + (counts.listings || 0),
+                'passed: ' + (counts.passed || 0),
+                'rejected: ' + (counts.rejected || 0),
+                'unverified: ' + (counts.unverified || 0),
+                'held_red_flag: ' + (counts.held_red_flag || 0),
+            ];
+            return el('div', 'profile-summary', parts.join(' · '));
+        }
+
+        async function landRun(url) {
+            try {
+                var resp = await apiFetch(url, { method: 'POST' });
+                if (resp.status === 409) {
+                    var body = {};
+                    try { body = await resp.json(); } catch (e) {}
+                    LAND_MSG = 'Job already running: ' + (body.detail || '409');
+                } else {
+                    LAND_MSG = '';
+                }
+            } catch (e) {
+                LAND_MSG = 'Request failed';
+            }
+            loadLandPanel();
+        }
+
+        async function landDownload(name, filename) {
+            try {
+                var resp = await apiFetch('/api/land/download/' + name);
+                if (!resp.ok) return;
+                var blob = await resp.blob();
+                var url = URL.createObjectURL(blob);
+                var a = document.createElement('a');
+                a.href = url;
+                a.download = filename;
+                document.body.appendChild(a);
+                a.click();
+                a.remove();
+                URL.revokeObjectURL(url);
+            } catch (e) { /* ignore */ }
+        }
+
+        function renderLandPanel(panel, data) {
+            panel.textContent = '';
+            var card = el('div', 'child-card');
+            var header = el('div', 'child-card-header');
+            header.appendChild(el('h2', '', '\u{1F3DE}\u{FE0F} Land Acquisitions'));
+            card.appendChild(header);
+
+            var jobs = data.jobs || {};
+            card.appendChild(landJobLine(jobs, 'highlands_filter', 'Highlands filter'));
+            card.appendChild(landJobLine(jobs, 'listings', 'Listings'));
+            card.appendChild(landJobLine(jobs, 'county_scan', 'County scan'));
+            card.appendChild(landJobLine(jobs, 'sheets_sync', 'Sheets sync'));
+            card.appendChild(landJobLine(jobs, 'nightly', 'Nightly'));
+            card.appendChild(landCountsLine(jobs));
+            card.appendChild(landListingsLine(jobs));
+            if (LAND_MSG) card.appendChild(el('div', 'profile-summary', LAND_MSG));
+
+            var btns = el('div', 'directive-meta');
+            var b1 = el('button', 'directive-btn', 'Highlands Pre-Mail Filter');
+            b1.addEventListener('click', function() { landRun('/api/land/run-highlands-filter'); });
+            var b2 = el('button', 'directive-btn', 'FL 67-County Scan');
+            b2.addEventListener('click', function() { landRun('/api/land/scan-fl-counties'); });
+            var b3 = el('button', 'directive-btn', 'Sync to Google Sheet');
+            b3.addEventListener('click', function() { landRun('/api/land/sync-sheets'); });
+            var d1 = el('button', 'directive-btn', 'highlands_pilot_nonsid_clean.csv');
+            d1.disabled = !(data.downloads || {}).highlands_clean;
+            d1.addEventListener('click', function() { landDownload('highlands_clean', 'highlands_pilot_nonsid_clean.csv'); });
+            var d2 = el('button', 'directive-btn', 'FL_TOP5_COUNTIES_SUMMARY.md');
+            d2.disabled = !(data.downloads || {}).top5_summary;
+            d2.addEventListener('click', function() { landDownload('top5_summary', 'FL_TOP5_COUNTIES_SUMMARY.md'); });
+            [b1, b2, b3, d1, d2].forEach(function(b) { btns.appendChild(b); });
+            card.appendChild(btns);
+            panel.appendChild(card);
+        }
+
+        async function loadLandPanel() {
+            var panel = document.getElementById('land-panel');
+            try {
+                var resp = await apiFetch('/api/land/status');
+                if (!resp.ok) throw new Error('HTTP ' + resp.status);
+                var data = await resp.json();
+                renderLandPanel(panel, data);
+                panel.style.display = '';
+                var running = Object.keys(data.jobs || {}).some(function(j) {
+                    return data.jobs[j] && data.jobs[j].status === 'running';
+                });
+                if (running && !LAND_POLL_TIMER) {
+                    LAND_POLL_TIMER = setInterval(loadLandPanel, 5000);
+                } else if (!running && LAND_POLL_TIMER) {
+                    clearInterval(LAND_POLL_TIMER);
+                    LAND_POLL_TIMER = null;
+                }
+            } catch (e) {
+                if (e.message === 'PIN required') return;
+                panel.style.display = 'none';
+            }
         }
 
         document.getElementById('pin-submit').addEventListener('click', submitPin);

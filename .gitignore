@@ -36,3 +36,7 @@ temp/
 server.log
 qa_shots/
 tmp_screens/
+
+# Land acquisitions runtime state and outputs
+outputs/
+data/

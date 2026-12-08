@@ -1,0 +1,103 @@
+====================================================
+SIDE 1 - ENGLISH
+====================================================
+[Date]
+
+[Owner Name]
+[Addr1]
+[Addr2]
+[City], [State] [Zip]
+
+Re: Your vacant lot in [Subdivision], Highlands County, FL
+    Parcel ID: [Parcel]
+
+Dear [Owner First Name],
+
+My name is Yaniv, and I'm writing because I want to buy your vacant lot.
+
+You probably don't get much use out of this property. Maybe you bought it
+years ago as an investment, inherited it, or simply never built on it -
+and in the meantime it costs you property taxes (and in some neighborhoods,
+district assessments) every single year.
+
+Here's what I'm offering:
+
+  * A cash purchase - no banks, no waiting
+  * I pay ALL closing costs - the offer amount is what you receive
+  * No commissions, no realtors, no fees
+  * No need to visit Florida or handle any paperwork yourself
+  * Closing in as little as 2-3 weeks through a licensed title company
+
+There is no obligation. If you're even slightly curious what your lot is
+worth to me, just reach out and I will send you a written cash offer
+within 48 hours. You decide - yes or no, no pressure either way.
+
+Please respond by [Date + 21 days]:
+
+  Call or text:  [US phone number]
+  Email:         [dedicated email]
+  Or return the attached reply slip in the enclosed envelope
+
+When you contact me, please mention Parcel ID [Parcel] so I know exactly
+which property is yours.
+
+Sincerely,
+
+Yaniv Lugassy
+
+P.S. If the lot belongs to a relative who passed away, or you're simply
+tired of paying taxes on it year after year - that's exactly the situation
+I can help with. One short phone call is all it takes.
+
+====================================================
+SIDE 2 - ESPANOL
+====================================================
+[Fecha]
+
+[Owner Name]
+[Addr1]
+[Addr2]
+[City], [State] [Zip]
+
+Re: Su lote vacante en [Subdivision], Condado de Highlands, FL
+    Parcela No.: [Parcel]
+
+Estimado/a [Owner First Name]:
+
+Me llamo Yaniv y le escribo porque me interesa comprar su lote vacante.
+
+Probablemente usted no le da mucho uso a esta propiedad. Quizas la compro
+hace anos como inversion, la heredo, o simplemente nunca construyo en ella -
+y mientras tanto le cuesta impuestos (y en algunas zonas, cuotas del
+distrito) todos los anos.
+
+Esto es lo que le ofrezco:
+
+  * Compra en efectivo - sin bancos, sin esperas
+  * Yo pago TODOS los gastos de cierre - la oferta es lo que usted recibe
+  * Sin comisiones, sin corredores, sin cargos
+  * No necesita viajar a Florida ni ocuparse de ningun tramite
+  * Cierre en tan solo 2-3 semanas a traves de una compania de titulo
+    licenciada
+
+No hay ningun compromiso. Si tiene aunque sea un poco de curiosidad por
+saber cuanto vale su lote para mi, simplemente contacteme y le enviare
+una oferta en efectivo por escrito dentro de 48 horas. Usted decide -
+si o no, sin presion.
+
+Por favor responda antes del [Fecha + 21 dias]:
+
+  Llame o envie un texto:  [US phone number]
+  Correo electronico:      [dedicated email]
+  O devuelva la tarjeta adjunta en el sobre incluido
+
+Cuando me contacte, por favor mencione la Parcela No. [Parcel] para saber
+exactamente cual es su propiedad.
+
+Atentamente,
+
+Yaniv Lugassy
+
+P.D. Si el lote pertenecia a un familiar fallecido, o simplemente esta
+cansado de pagar impuestos ano tras ano - esa es exactamente la situacion
+en la que puedo ayudarle. Solo toma una llamada corta.
