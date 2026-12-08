@@ -1279,6 +1279,34 @@ def _column_facts_hebrew(question: str) -> Optional[str]:
             + f". התוצאה: {total}.")
 
 
+async def _study_material_block(child_name: str, subject: str) -> str:
+    """Active study materials uploaded for this child+subject, formatted as
+    a system-prompt block. The tutor teaches them as a structured lesson:
+    topics in order, explain then quiz - never a raw dump of the document."""
+    try:
+        from database import list_study_materials
+        rows = await list_study_materials(child_name, subject)
+    except Exception as exc:
+        logger.warning("study materials lookup failed", error=str(exc))
+        return ""
+    if not rows:
+        return ""
+    parts = []
+    for r in rows:
+        parts.append("--- " + r["filename"] + " ---\n" + r["content"])
+    body = "\n".join(parts)
+    return (
+        "\n\nחומר לימוד שהילד/ה צריך ללמוד (הועלה מקבצי בית הספר - למשל הכנה למבחן):\n"
+        + body
+        + "\n\nחובה מוחלטת - הוראת חומר הלימוד:\n"
+        "- זהו תוכן השיעור המרכזי: לימד/י את חומר הלימוד כשיעור מובנה - נושא אחד בכל פעם לפי הסדר.\n"
+        "- על כל נושא: הסבר/י קצר בעברית בגובה הילד/ה עם דוגמה, ורק אחר כך בחן/י אותו/ה בשאלה אחת. אל תשאל/י לפני שהסברת.\n"
+        "- אל תזרק/י את כל החומר בבת אחת ואל תקריא/י את המסמך - שיעור חי ומושך.\n"
+        "- כשהילד/ה שולט/ת בנושא (עונה נכון פעמיים) - עבור/י לנושא הבא. דולג/י על מה שהילד/ה מוכיח שהוא/היא כבר יודע/ת.\n"
+        "- אם יש כמה קבצים - סדר/י אותם לפי הסדר שהועלו והתחל/י בראשון.\n"
+        "- חומר הלימוד גובר על מיומנות המיקוד הרגילה לשיעור הזה, אבל השתמש/י באותם כללי קושי וטון."
+    )
+
 
 class MathTutor(BaseAgent):
     SUBJECT = "math"
@@ -1908,6 +1936,9 @@ CRITICAL RULE: You are the sole judge of points. NEVER award points if the user 
         if auto_focus and not user_profile.get("focus_skill_id"):
             user_profile["focus_skill_id"] = auto_focus
         system_prompt = self.generate_system_prompt(user_profile, dynamic_summary, recent_history, parent_directives, answer_verdict, user_expression, skill_context)
+        material_block = await _study_material_block(child_name, self.SUBJECT)
+        if material_block:
+            system_prompt += material_block
         if conversation_history and conversation_history[-1].get("role") == "user" and _transcript_needs_repeat(str(conversation_history[-1].get("content") or "")):
             system_prompt += (
                 "\n\nבדיקת מערכת: ההודעה האחרונה של התלמיד/ה נראית כמו תמלול קול שגוי או ריק - "
@@ -2679,6 +2710,9 @@ CRITICAL RULE: You are the sole judge of points. NEVER award points if the user 
         if auto_focus and not user_profile.get("focus_skill_id"):
             user_profile["focus_skill_id"] = auto_focus
         system_prompt = self.generate_system_prompt(user_profile, dynamic_summary, recent_history, parent_directives, speech_assessment, course_context, course_cefr, skill_context, drill_attempts)
+        material_block = await _study_material_block(child_name, self.SUBJECT)
+        if material_block:
+            system_prompt += material_block
         if conversation_history and conversation_history[-1].get("role") == "user" and _transcript_needs_repeat(str(conversation_history[-1].get("content") or "")):
             system_prompt += (
                 "\n\nבדיקת מערכת: ההודעה האחרונה של התלמיד/ה נראית כמו תמלול קול שגוי או ריק - "

@@ -888,6 +888,23 @@ class EnglishCoursePlacement(TutorHistoryBase):
     updated_at = Column(DateTime, default=datetime.utcnow, nullable=False)
 
 
+class StudyMaterial(TutorHistoryBase):
+    """A school file (PDF/PPTX/DOCX/txt) uploaded for exam prep, condensed
+    to a study guide the tutor teaches from. Multiple files may be active
+    per child+subject at once - Koko works through them in upload order.
+    `content` is the condensed guide, never the raw extraction."""
+    __tablename__ = "study_materials"
+
+    id = Column(Integer, primary_key=True, index=True)
+    child_name = Column(String, nullable=False, index=True)
+    subject = Column(String, nullable=False, index=True)
+    filename = Column(String, nullable=False)
+    content = Column(Text, nullable=False)
+    original_chars = Column(Integer, nullable=False, default=0)
+    active = Column(Integer, nullable=False, default=1)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
 class TutorPracticeAttempt(TutorHistoryBase):
     __tablename__ = "tutor_practice_attempts"
 
@@ -970,6 +987,45 @@ async def _migrate_tutor_history_schema(conn):
             await conn.execute(
                 text("ALTER TABLE english_lesson_progress ADD COLUMN duration_seconds INTEGER")
             )
+
+
+async def add_study_material(child_name: str, subject: str, filename: str,
+                             content: str, original_chars: int) -> int:
+    async with TutorHistorySessionLocal() as db:
+        row = StudyMaterial(child_name=child_name, subject=subject,
+                            filename=filename, content=content,
+                            original_chars=original_chars)
+        db.add(row)
+        await db.commit()
+        await db.refresh(row)
+        return row.id
+
+
+async def list_study_materials(child_name: str, subject: str,
+                               active_only: bool = True) -> list:
+    async with TutorHistorySessionLocal() as db:
+        q = select(StudyMaterial).where(
+            StudyMaterial.child_name == child_name,
+            StudyMaterial.subject == subject)
+        if active_only:
+            q = q.where(StudyMaterial.active == 1)
+        rows = (await db.execute(q.order_by(StudyMaterial.id))).scalars().all()
+        return [
+            {"id": r.id, "filename": r.filename, "content": r.content,
+             "original_chars": r.original_chars,
+             "created_at": r.created_at.isoformat() if r.created_at else None}
+            for r in rows
+        ]
+
+
+async def delete_study_material(material_id: int) -> bool:
+    async with TutorHistorySessionLocal() as db:
+        row = await db.get(StudyMaterial, material_id)
+        if row is None:
+            return False
+        await db.delete(row)
+        await db.commit()
+        return True
 
 
 async def init_tutor_history_db():

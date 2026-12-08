@@ -63,6 +63,9 @@ from database import (
     get_chat_by_idempotency_key,
     TUTOR_CURRICULUM,
     grade_level_cap,
+    add_study_material,
+    list_study_materials,
+    delete_study_material,
 )
 from loguru import logger
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -602,6 +605,57 @@ async def tutor_english(request: EnglishChatRequest, background_tasks: Backgroun
         hints_used=hints_used,
         gesture=gesture,
     )
+
+
+# ---------------------------------------------------------------------------
+# Study materials: school files (PDF/PPTX/DOCX/txt) uploaded for exam prep.
+# The child uploads right from the lesson screen; Koko then teaches the
+# material as a structured lesson - explain each topic, then quiz it.
+# ---------------------------------------------------------------------------
+@app.post("/api/tutor/materials")
+async def upload_study_material(
+    file: UploadFile = File(...),
+    child_name: str = Form(...),
+    subject: str = Form(...),
+):
+    import study_materials as sm
+    if subject not in ("math", "english"):
+        raise HTTPException(422, "subject must be math or english")
+    filename = file.filename or "material"
+    if not sm.supported_extension(filename):
+        raise HTTPException(422, "סוג קובץ לא נתמך - אפשר PDF, PowerPoint, Word או טקסט")
+    data = await file.read()
+    if len(data) > sm.MAX_UPLOAD_BYTES:
+        raise HTTPException(422, "הקובץ גדול מדי - עד 10MB")
+    try:
+        text = sm.clean_text(sm.extract_text(filename, data))
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+    if len(text) < 20:
+        raise HTTPException(422, "לא נמצא טקסט בקובץ - אולי זה קובץ סרוק? כרגע אפשר רק קבצים עם טקסט")
+    guide = sm.clamp_guide(await sm.condense_to_study_guide(text, filename, subject))
+    material_id = await add_study_material(
+        child_name=child_name, subject=subject, filename=filename,
+        content=guide, original_chars=len(text))
+    logger.info("Study material uploaded", child_name=child_name, subject=subject,
+                filename=filename, chars=len(text), guide_chars=len(guide))
+    return {"id": material_id, "filename": filename,
+            "message": f"קיבלתי את {filename}! עכשיו אפשר ללמוד אותו יחד"}
+
+
+@app.get("/api/tutor/materials")
+async def get_study_materials(child_name: str, subject: str):
+    rows = await list_study_materials(child_name, subject)
+    return [{"id": r["id"], "filename": r["filename"],
+             "original_chars": r["original_chars"], "created_at": r["created_at"]}
+            for r in rows]
+
+
+@app.delete("/api/tutor/materials/{material_id}")
+async def remove_study_material(material_id: int):
+    if not await delete_study_material(material_id):
+        raise HTTPException(404, "material not found")
+    return {"deleted": material_id}
 
 
 def _curriculum(subject: str):

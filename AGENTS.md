@@ -223,6 +223,39 @@ Default mode uses a fresh temporary nutrition SQLite DB in-process;
 alongside the mock suite and `simulate_children.py`. Non-zero exit = do not
 deploy. Never loosen an assertion to go green — fix the defect and add a
 regression in `tests/test_meal_coach.py`.
+
+## Study materials (exam-prep file upload)
+
+`study_materials.py` powers exam prep: a child uploads a school file (PDF /
+PPTX / DOCX / txt, up to 10MB) right inside the math or English lesson, and
+the tutor teaches it as a structured explain-then-quiz lesson. Extraction is
+local and deterministic; the ONLY LLM call is a one-time condensation of
+long documents (`CONDENSE_THRESHOLD` chars) into a Hebrew study guide capped
+at `MAX_GUIDE_CHARS` - the guide, never the raw text, is what enters the
+per-turn system prompt, so token cost stays flat. Multiple files may be
+active per child+subject at once; the tutor works through them in upload
+order.
+
+Endpoints: `POST /api/tutor/materials` (multipart: file + child_name +
+subject), `GET /api/tutor/materials?child_name&subject`,
+`DELETE /api/tutor/materials/{id}`. Storage: `study_materials` table in the
+tutor-history DB. Prompt injection: `_study_material_block()` in tutors.py
+appends the guide + structured-lesson instructions to both tutors'
+`generate_system_prompt` output. UI: the purple "העלאת קובץ ללימודה" button
+in the lesson `.input-area` plus the `#materials-bar` chip strip (list /
+remove). NOTE the hidden file input must stay `position:fixed` like
+`#voice-file-input` - `left:-9999px` on a page-level RTL element causes
+horizontal overflow at 320px.
+
+Deterministic tutor-trigger injections (`_difficulty_drop_signal`,
+`_english_question_in_math`): when the static prompt rules keep being
+violated stochastically by the LLM, a "בדיקת מערכת" block is appended to the
+system prompt on the exact trigger turn. Same pattern as
+`_transcript_needs_repeat` - prefer this over loosening a QA assertion.
+
+Tests: `tests/test_study_materials.py` (extraction, condensation fallback,
+CRUD, endpoints, injection, retry-on-broken-completion).
+
 ## Land Acquisitions agent
 
 `agents/land_acquisitions/` is an isolated built-in agent (registered as

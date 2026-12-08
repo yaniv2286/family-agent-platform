@@ -1642,7 +1642,7 @@
                 flex-direction: column;
             }
             .container:has(.tutoring-screen.show) > .header { padding: 10px 12px; flex-shrink: 0; }
-            #voice-file-input { position: fixed !important; left: 0 !important; top: 0; pointer-events: none; }
+            #voice-file-input, #material-file-input { position: fixed !important; left: 0 !important; top: 0; pointer-events: none; }
             .tutoring-screen.show { display: flex; flex-direction: column; flex: 1; min-height: 0; height: auto; }
             .session-info { flex-wrap: wrap; padding: 6px 10px; gap: 6px; }
             .session-info > * { min-width: 0; }
@@ -2289,9 +2289,12 @@
                     <input type="text" id="text-input" placeholder="הקלד הודעה כאן...">
                     <button class="send-button" id="send-button">שלח</button>
                 </div>
+                <button class="end-session-button" id="materials-button" style="background:linear-gradient(135deg,#7c3aed,#a855f7)">📎 העלאת קובץ ללמידה</button>
+                <input type="file" id="material-file-input" accept=".pdf,.pptx,.docx,.txt,.md" style="position: absolute; left: -9999px; opacity: 0; width: 1px; height: 1px; overflow: hidden;">
                 <button class="end-session-button" id="games-button" style="background:linear-gradient(135deg,#ffb347,#ff7e5f)">🎮 משחקים</button>
                 <button class="end-session-button" id="end-session-button">🎉 סיום שיעור</button>
             </div>
+            <div id="materials-bar" style="display:none;padding:8px 16px;background:#f5f3ff;border-top:1px solid #e5e0ff;direction:rtl;"></div>
         </div>
     </div>
 
@@ -3745,6 +3748,7 @@
             if (!selectedUserId || !selectedSubject) {
                 return;
             }
+            loadMaterials();
 
             // If this child already has an open conversation for this subject,
             // restore it instead of generating a fresh greeting.
@@ -4500,6 +4504,99 @@
             document.body.appendChild(overlay);
         }
         document.getElementById('games-button').addEventListener('click', openGamesMenu);
+
+        /* ================= Study materials (upload files for exam prep) =====
+           The child uploads a school file (PDF/PPTX/DOCX/txt) right in the
+           lesson; the backend extracts+condenses it and the tutor then
+           teaches it as a structured explain-then-practice lesson. */
+        const materialFileInput = document.getElementById('material-file-input');
+        const materialsBar = document.getElementById('materials-bar');
+        const materialsButton = document.getElementById('materials-button');
+        let activeMaterials = [];
+
+        async function loadMaterials() {
+            if (!selectedUserProfile || !selectedSubject) return;
+            try {
+                const resp = await safeFetch(`/api/tutor/materials?child_name=${encodeURIComponent(selectedUserProfile.name)}&subject=${encodeURIComponent(selectedSubject)}`);
+                if (!resp.ok) return;
+                activeMaterials = await resp.json();
+                renderMaterialsBar();
+            } catch (e) { console.warn('materials load failed', e); }
+        }
+
+        function renderMaterialsBar() {
+            if (!materialsBar) return;
+            if (!activeMaterials.length) { materialsBar.style.display = 'none'; materialsBar.innerHTML = ''; return; }
+            materialsBar.style.display = 'flex';
+            materialsBar.style.flexWrap = 'wrap';
+            materialsBar.style.gap = '8px';
+            materialsBar.style.alignItems = 'center';
+            materialsBar.innerHTML = '<b style="font-size:13px;color:#6d28d9">📚 חומרי לימוד:</b>' + activeMaterials.map(m =>
+                `<span class="material-chip" data-id="${m.id}" style="display:inline-flex;align-items:center;gap:6px;background:#ede9fe;border:1px solid #c4b5fd;border-radius:14px;padding:4px 10px;font-size:13px;">
+                    <span>${m.filename}</span>
+                    <button type="button" data-remove="${m.id}" title="הסר" style="background:none;border:none;cursor:pointer;color:#7c3aed;font-size:14px;padding:0 2px;">✕</button>
+                </span>`).join('');
+            materialsBar.querySelectorAll('button[data-remove]').forEach(btn => {
+                btn.addEventListener('click', async () => {
+                    if (!confirm('להסיר את הקובץ הזה מהלימוד?')) return;
+                    try {
+                        const resp = await safeFetch(`/api/tutor/materials/${btn.dataset.remove}`, { method: 'DELETE' });
+                        if (resp.ok) {
+                            activeMaterials = activeMaterials.filter(m => String(m.id) !== String(btn.dataset.remove));
+                            renderMaterialsBar();
+                        }
+                    } catch (e) { console.warn('material remove failed', e); }
+                });
+            });
+        }
+
+        if (materialsButton && materialFileInput) {
+            materialsButton.addEventListener('click', () => {
+                if (!selectedUserProfile || !selectedSubject) return;
+                materialFileInput.value = '';
+                materialFileInput.click();
+            });
+            materialFileInput.addEventListener('change', async () => {
+                const file = materialFileInput.files && materialFileInput.files[0];
+                if (!file || !selectedUserProfile || !selectedSubject) return;
+                const originalText = materialsButton.textContent;
+                materialsButton.disabled = true;
+                materialsButton.textContent = '⏳ קורא את הקובץ…';
+                try {
+                    const form = new FormData();
+                    form.append('file', file);
+                    form.append('child_name', selectedUserProfile.name);
+                    form.append('subject', selectedSubject);
+                    // Extraction + LLM condensation can take a minute for a big
+                    // file, well past safeFetch's 15s timeout - direct fetch.
+                    const pin = localStorage.getItem('app_pin');
+                    const resp = await fetch('/api/tutor/materials', {
+                        method: 'POST',
+                        headers: pin ? { 'x-app-pin': pin } : {},
+                        body: form,
+                    });
+                    if (resp.status === 401) {
+                        localStorage.removeItem('app_pin');
+                        if (pinModal) pinModal.classList.add('show');
+                        throw new Error('Invalid or missing PIN');
+                    }
+                    const data = await resp.json().catch(() => ({}));
+                    if (!resp.ok) {
+                        addMessage('assistant', data.detail || 'לא הצלחתי לקרוא את הקובץ הזה. נסה קובץ אחר?');
+                    } else {
+                        addMessage('assistant', `קיבלתי את הקובץ "${file.name}"! 📚 בוא נלמד אותו יחד - אני אתחיל להסביר לך את הנושא הראשון.`);
+                        await loadMaterials();
+                        await speakResponse('קיבלתי את הקובץ! בוא נלמד אותו יחד');
+                    }
+                } catch (e) {
+                    console.error('material upload failed', e);
+                    addMessage('assistant', 'משהו השתבש בהעלאת הקובץ. אולי לנסות שוב?');
+                } finally {
+                    materialsButton.disabled = false;
+                    materialsButton.textContent = originalText;
+                }
+            });
+        }
 
         /* ================= Tug of War vs Koko ==============================
            Each correct answer pulls the rope toward the kid; a wrong answer
