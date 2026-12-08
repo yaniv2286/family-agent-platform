@@ -81,6 +81,14 @@ if not ARGS.base_url:
     # UI pin input is maxlength=10 -> keep the QA admin PIN short.
     os.environ.setdefault("ADMIN_PIN", f"qa{uuid.uuid4().hex[:8]}")
 
+    # Family/tutor DBs get the same scratch isolation as the nutrition DB:
+    # init_db() DDL, ensure_user writes and memory events must never touch
+    # the developer's real data (6.12 incident - see qa_scratch docstring).
+    import sys as _sys
+    _sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from qa_scratch import redirect_dbs_to_scratch
+    redirect_dbs_to_scratch()
+
 import main as main_module  # noqa: E402
 from database import SessionLocal, User  # noqa: E402
 from sqlalchemy import select  # noqa: E402

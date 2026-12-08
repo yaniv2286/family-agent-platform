@@ -31,8 +31,29 @@ from sqlalchemy import select
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from database import SessionLocal, User  # noqa: E402
+
+# ---------------------------------------------------------------------------
+# Scratch-database isolation - MUST run before importing database/main.
+# The simulation exercises the real persistence layer, so every turn writes
+# chat history, points, mastery, wallet and lesson state. It must never
+# mutate the developer's (or production's) data. (6.12 incident: a QA run
+# filled the real logs with bot conversations under all four kids' names.)
+# ---------------------------------------------------------------------------
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from qa_scratch import redirect_dbs_to_scratch  # noqa: E402
+
+redirect_dbs_to_scratch()
+
+from database import SessionLocal, User, init_db, init_tutor_history_db  # noqa: E402
 from main import app  # noqa: E402
+
+
+async def _ensure_scratch_schema():
+    # ASGITransport never fires the app lifespan, so create_all() must run
+    # here explicitly - new tables (e.g. study_materials) are otherwise
+    # missing from the scratch copies, which snapshot the pre-migration dev DBs.
+    await init_db()
+    await init_tutor_history_db()
 
 REPO = Path(__file__).resolve().parent.parent
 
@@ -832,6 +853,8 @@ def perf_report() -> list[str]:
                 fails.append(f"{bucket} latency {v:.1f}s > {budget}s")
     print("\n--- latency ---")
     print("\n".join(lines) if lines else "  (no requests)")
+    for f in fails:
+        print(f"  FAIL: {f}")
     return fails
 
 
@@ -858,6 +881,8 @@ async def main() -> int:
                 if "=" in line and not line.startswith("#"):
                     k, v = line.strip().split("=", 1)
                     os.environ.setdefault(k, v)
+
+    await _ensure_scratch_schema()
 
     need_llm = args.section in ("all", "chat", "math", "isolation")
     if need_llm and not os.environ.get("OPENAI_API_KEY"):

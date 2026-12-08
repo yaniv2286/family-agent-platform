@@ -179,6 +179,14 @@ python scripts/simulate_children.py --kids ליבי --turns 6 --verbose
 
 Run before every deploy alongside the mock suite. Non-zero exit = do not deploy.
 
+**QA isolation (mandatory):** both QA bots snapshot the sqlite databases
+(`DATABASE_URL`, `TUTOR_HISTORY_DATABASE_URL`; the meal bot already uses a
+temp nutrition DB) into a temp dir via `scripts/qa_scratch.py` BEFORE
+importing the app, and run against the copies. Never bypass this: a bot run
+writes chat history, points, mastery, wallet and lesson state, and on 6.12
+a pre-isolation run filled the real logs with bot conversations under all
+four kids' names - it read as real usage when no child had touched Koko.
+
 ## Meal Coach QA bot (pre-deploy gate)
 
 `scripts/simulate_meal_flow.py` role-plays the whole nutrition flow: the ADMIN
