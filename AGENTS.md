@@ -343,12 +343,11 @@ Official source: https://developers.openai.com/api/docs/deprecations
 - DONE: model swap (tutors.py constants + call sites, study_materials.py via
   defaults, memory/scout/meal/orchestrator calls via `call_llm` defaults,
   land `LAND_LLM_MODEL` default, QA-bot personas) and the mock test suite.
-- PENDING / CRITICAL: teaching quality is model-dependent. All deterministic
-  injection points and prompts were tuned against gpt-4o behavior. The full
-  QA gate (`simulate_children.py` ALL PASS, `simulate_meal_flow.py`) must be
-  re-validated against the real models; expect new stochastic-compliance
-  failures needing new deterministic guards (same pattern as the 2026-12-08
-  fixes).
+- DONE 2026-12-08: teaching quality is model-dependent, so the full QA gate
+  was re-validated against the real models - `simulate_children.py` ALL PASS,
+  `simulate_meal_flow.py` ALL PASS, mock suite 518/518, Postgres lane 76/76.
+  The new stochastic-compliance failures got new deterministic guards (the
+  reasoning-headroom fix, task-ending injection, English-drought guard).
 - NOTE: `gpt-6-luna`/`gpt-6.2-sol` are in `_NEWER_MODELS` - every call uses
   `max_completion_tokens` and no temperature override.
 - Deploy only after both QA bots pass.
@@ -361,7 +360,7 @@ Official source: https://developers.openai.com/api/docs/deprecations
 - Everything is still uncommitted in git - commit soon.
 
 
-### Migration status update (2026-12-08, code DONE + all gates green - not deployed)
+### Migration status update (2026-12-08, DONE + all gates green + DEPLOYED)
 
 Model swaps DONE: PRIMARY_MODEL=gpt-6-luna, FALLBACK_MODEL=gpt-6.2-sol, both in
 _NEWER_MODELS; scout/land/simulate_children use gpt-6-luna; transcription
