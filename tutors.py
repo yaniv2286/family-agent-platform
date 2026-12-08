@@ -36,17 +36,24 @@ from memory_layer import MemoryCategory, user_memory
 # imported before database.py (which also calls load_dotenv()).
 load_dotenv()
 
-# Model selection: gpt-4o is the primary model. gpt-4o-mini is used only as an
-# automatic fallback if the primary model becomes unavailable for this
-# account/SDK (e.g. deprecated, quota, etc.).
-PRIMARY_MODEL = "gpt-4o"
-FALLBACK_MODEL = "gpt-4o-mini"
+# Model selection: gpt-6-luna is the primary model (gpt-4o/gpt-4o-mini were
+# retired 2027-01-14). gpt-6.2-sol is used only as an automatic fallback if
+# the primary model becomes unavailable for this account/SDK (e.g.
+# deprecated, quota, etc.).
+PRIMARY_MODEL = "gpt-6-luna"
+FALLBACK_MODEL = "gpt-6.2-sol"
 
-# Newer reasoning-style models (like o1/o3) require max_completion_tokens
-# instead of max_tokens, and only support the default temperature (1) - they
-# reject any explicit temperature override. Classic chat models (gpt-4o-mini)
-# use the older max_tokens/temperature parameters.
-_NEWER_MODELS = {PRIMARY_MODEL}
+# Newer reasoning-style models (like o1/o3 and the gpt-6 family) require
+# max_completion_tokens instead of max_tokens, and only support the default
+# temperature (1) - they reject any explicit temperature override. Classic
+# chat models (the retired gpt-4o family) used max_tokens/temperature.
+_NEWER_MODELS = {PRIMARY_MODEL, FALLBACK_MODEL}
+
+# Extra completion-budget headroom added for reasoning-family models so the
+# caller's max_tokens stays the visible-output budget (see
+# _build_completion_kwargs). Verified empirically 2026-12-08: gpt-6-luna
+# returns empty at <=450, always finishes by ~1200.
+_REASONING_HEADROOM = 1200
 
 # Once we discover a model is unavailable for this account, we remember that
 # for the lifetime of the process to avoid paying the latency cost of a
@@ -369,7 +376,12 @@ def _build_completion_kwargs(
     """
     kwargs = {"model": model, "messages": messages}
     if model in _NEWER_MODELS:
-        kwargs["max_completion_tokens"] = max_tokens or 200
+        # gpt-6 reasoning tokens share the completion budget: a bare cap is
+        # eaten entirely by reasoning and the API returns an EMPTY message
+        # with finish_reason=length (measured 40% empty at 450 for a simple
+        # tutor turn). The caller's number is the visible-output budget;
+        # _REASONING_HEADROOM reserves room for the model's thinking on top.
+        kwargs["max_completion_tokens"] = (max_tokens or 200) + _REASONING_HEADROOM
         # temperature is intentionally omitted - these models only support the default
     else:
         kwargs["max_tokens"] = max_tokens or 150
@@ -393,7 +405,7 @@ class BaseAgent:
     ) -> str:
         """Call the configured OpenAI model with the given system prompt and
         conversation history, asynchronously. Supports per-call model overrides
-        so the math tutor can use gpt-4o while other callers use the defaults.
+        so the math tutor can use gpt-6-luna while other callers use the defaults.
 
         `max_tokens` can be raised for calls that need a longer completion
         (e.g. multi-child analyst reports) than the default kid-chat budget.
@@ -541,8 +553,8 @@ class BaseAgent:
                 extraction_prompt,
                 messages,
                 max_tokens=250,
-                primary_model="gpt-4o-mini",
-                fallback_model="gpt-4o-mini",
+                primary_model="gpt-6-luna",
+                fallback_model="gpt-6.2-sol",
                 json_response=True,
             )
             insights = _parse_insights(raw)
@@ -807,25 +819,38 @@ async def stream_speech(
 
 
 async def _openai_speech(text: str, subject: str) -> bytes:
-    """Fallback TTS via OpenAI tts-1, keeping the per-subject voices."""
+    """Fallback TTS via OpenAI gpt-audio-1.5, keeping the per-subject voices."""
     voice = SUBJECT_VOICES.get(subject, DEFAULT_VOICE)
     client = _get_async_client()
     if client is None:
         logger.warning("OpenAI API key not configured for TTS")
         raise RuntimeError("OPENAI_API_KEY is not configured.")
 
+    # OpenAI retired every /v1/audio/speech model (tts-1, tts-1-hd,
+    # gpt-4o-mini-tts shut down 2027-01-06). The migration path that keeps a
+    # plain HTTP workflow - no Realtime websockets - is chat completions with
+    # the audio modality on gpt-audio-1.5. The model generates speech rather
+    # than reading verbatim, so the prompt must demand an exact reading.
     try:
         start = time.perf_counter()
-        logger.info("OpenAI TTS started", model="tts-1", voice=voice, subject=subject)
-        response = await client.audio.speech.create(
-            model="tts-1",
-            voice=voice,
-            input=text,
-            response_format="mp3",
+        logger.info("OpenAI TTS started", model="gpt-audio-1.5", voice=voice, subject=subject)
+        response = await client.chat.completions.create(
+            model="gpt-audio-1.5",
+            modalities=["text", "audio"],
+            audio={"voice": voice, "format": "mp3"},
+            messages=[
+                {"role": "system", "content": "You are a text-to-speech engine. Read the user's text aloud exactly as written, word for word, with natural expression. Do not add, omit, translate or rephrase anything. Do not answer the text - only speak it."},
+                {"role": "user", "content": text},
+            ],
         )
         latency = time.perf_counter() - start
-        logger.info("OpenAI TTS finished", model="tts-1", voice=voice, latency_seconds=round(latency, 4))
-        return response.content
+        logger.info("OpenAI TTS finished", model="gpt-audio-1.5", voice=voice, latency_seconds=round(latency, 4))
+        audio = getattr(response.choices[0].message, "audio", None)
+        data = getattr(audio, "data", None) if audio else None
+        if not data:
+            raise RuntimeError("gpt-audio-1.5 returned no audio data")
+        import base64
+        return base64.b64decode(data)
     except Exception:
         logger.exception("OpenAI TTS failed")
         raise
@@ -870,9 +895,10 @@ async def generate_speech(
 
 
 async def transcribe_audio(audio_bytes: bytes, filename: str = "recording.mp3", subject: str = "math") -> str:
-    """Transcribe the uploaded audio bytes using OpenAI's gpt-4o-transcribe
+    """Transcribe the uploaded audio bytes using OpenAI's gpt-transcribe
     model (much better at accented child speech than whisper-1, which remains
-    the fallback). Works with short voice recordings from any phone browser.
+    the fallback until its own 2027-02-26 shutdown). Works with short voice
+    recordings from any phone browser.
 
     Language is auto-detected per utterance: children mix Hebrew and English
     inside the same lesson, and forcing either language makes Whisper
@@ -913,7 +939,7 @@ async def transcribe_audio(audio_bytes: bytes, filename: str = "recording.mp3", 
         )
 
     def _detected_langs(resp):
-        # gpt-4o-transcribe returns .languages (list); whisper-1 verbose_json
+        # gpt-transcribe returns .languages (list); whisper-1 verbose_json
         # returns .language (str); mocks may return neither.
         langs = getattr(resp, "languages", None)
         if isinstance(langs, (list, tuple)):
@@ -929,7 +955,7 @@ async def transcribe_audio(audio_bytes: bytes, filename: str = "recording.mp3", 
     # to repeat instead of feeding gibberish to the tutor.
     ALLOWED_LANGS = {"hebrew", "english", "he", "en"}
 
-    model, fmt = "gpt-4o-transcribe", "json"
+    model, fmt = "gpt-transcribe", "json"
     try:
         start = time.perf_counter()
         logger.info("OpenAI transcription started", model=model, language="auto")
@@ -939,7 +965,7 @@ async def transcribe_audio(audio_bytes: bytes, filename: str = "recording.mp3", 
             # Older deployments may not have the newer model - fall back.
             if "model" not in str(e).lower():
                 raise
-            logger.warning("gpt-4o-transcribe unavailable, falling back to whisper-1")
+            logger.warning("gpt-transcribe unavailable, falling back to whisper-1")
             model, fmt = "whisper-1", "verbose_json"
             audio_file = io.BytesIO(audio_bytes)
             audio_file.name = filename
@@ -1908,7 +1934,7 @@ CRITICAL RULE: You are the sole judge of points. NEVER award points if the user 
         return prompt
     
     async def get_llm_response(self, conversation_history: List[Dict], user_profile: Dict) -> Tuple[str, int, Optional[str], Optional[bool], int, Optional[str]]:
-        """Get a response from gpt-4o (falling back to gpt-4o-mini) using the
+        """Get a response from gpt-6-luna (falling back to gpt-6.2-sol) using the
         gender-, interest-, long-term-memory-aware system prompt, and the unified
         user memory layer. Returns (reply_text, points_earned).
         """
@@ -1959,6 +1985,18 @@ CRITICAL RULE: You are the sole judge of points. NEVER award points if the user 
                 "ובאותה הודעה חזור/י מיד לחשבון עם תרגיל חדש וקונקרטי - המשפט האחרון בהודעה חייב "
                 "להיות תרגיל או שאלת חשבון. אסור להפוך את זה לשיעור אנגלית ואסור לסיים בלי תרגיל חשבון."
             )
+        # gpt-6-luna sometimes ends a turn flat ("יפה מאוד.") leaving the
+        # child with no task - same guard as the English tutor. Never on a
+        # stop-request turn, where a warm goodbye is the correct ending.
+        _prev_reply = _last_assistant_reply(conversation_history)
+        if _prev_reply and _reply_lacks_task(_prev_reply) \
+                and not _last_user_is_stop(conversation_history):
+            system_prompt += (
+                "\n\nבדיקת מערכת: התגובה הקודמת שלך הסתיימה בלי תרגיל או שאלה - "
+                "התלמיד/ה נשאר/ה בלי כלום לעשות. זוהי הוראה מחייבת: התגובה הזו "
+                "חייבת להסתיים בתרגיל חשבון קונקרטי או שאלה שהתלמיד/ה עונה עליה "
+                "- לעולם לא סיום פסיבי כמו 'יפה מאוד.'"
+            )
 
         # Inject cross-agent memory context so the tutor feels like a companion.
         if user_id:
@@ -1970,11 +2008,23 @@ CRITICAL RULE: You are the sole judge of points. NEVER award points if the user 
             system_prompt,
             conversation_history,
             max_tokens=450,
-            primary_model="gpt-4o",
-            fallback_model="gpt-4o-mini",
+            primary_model="gpt-6-luna",
+            fallback_model="gpt-6.2-sol",
             json_response=True,
         )
         reply_text, points_earned, skill_id, answer_correct, hints_used = _parse_json_reply(raw)
+        if reply_text == _JSON_ERROR_REPLY:
+            # Empty/broken completion - retry once rather than showing the
+            # child a dead-end error bubble (QA bot, 8.12).
+            raw = await self._call_llm(
+                system_prompt,
+                conversation_history,
+                max_tokens=450,
+                primary_model="gpt-6-luna",
+                fallback_model="gpt-6.2-sol",
+                json_response=True,
+            )
+            reply_text, points_earned, skill_id, answer_correct, hints_used = _parse_json_reply(raw)
         reply_text = self._sanitize_reply_arithmetic(reply_text)
         # Praise guard fires on BOTH deterministic wrong signals: a bare
         # wrong answer and a wrong expression claim ('זה 250').
@@ -2460,6 +2510,65 @@ def _turns_without_english(history: List[Dict]) -> int:
     return streak
 
 
+def _assistant_english_drought(history: List[Dict]) -> int:
+    """Consecutive trailing tutor replies with essentially no English in them
+    (fewer than 8 Latin letters - not even one full practice word).
+
+    At the mid/high immersion tiers the tutor must weave English into every
+    turn; a drought means it collapsed into Hebrew-only output (gpt-6-luna
+    does this stochastically - QA bot, 8.12: נויה's whole lesson had zero
+    English pushed despite tier 5)."""
+    streak = 0
+    for m in reversed(history or []):
+        if m.get("role") != "assistant":
+            continue
+        if len(_ENGLISH_LETTERS.findall(str(m.get("content") or ""))) >= 8:
+            break
+        streak += 1
+    return streak
+
+
+_STOP_REQUEST_RE = re.compile(
+    r"(איך מסיימים|מסיימים את|לסיים את|רוצה לסיים|לעצור|להפסיק|רוצה לצאת|"
+    r"יוצאים מהשיעור|נמאס לי|נמאס|לא רוצה עוד|לא בא לי עוד)"
+)
+
+
+def _is_stop_request(text: str) -> bool:
+    """Deterministic detection of a child asking to end/leave the lesson -
+    deterministic guards must never push new drills on these turns (the
+    static prompt bans any exercise after a stop request)."""
+    return bool(_STOP_REQUEST_RE.search(text or ""))
+
+
+_TASK_IMPERATIVE_RE = re.compile(r"(תנס|תגיד|אמור|בוא|תחזור|ענה|כתוב|נסה|חשב|כמה)")
+
+
+def _reply_lacks_task(text: str) -> bool:
+    """A tutor reply that ends declaratively - no question/exclamation in the
+    tail and no imperative/task verb anywhere - is a passive dead-end the
+    lesson-flow rules ban (the child is left with nothing to do)."""
+    t = (text or "").strip()
+    if not t:
+        return True
+    return not (_TASK_IMPERATIVE_RE.search(t) or re.search(r"[?!]", t[-90:]))
+
+
+def _last_assistant_reply(history: List[Dict]) -> str:
+    for m in reversed(history or []):
+        if m.get("role") == "assistant":
+            return str(m.get("content") or "")
+    return ""
+
+
+def _last_user_is_stop(history: List[Dict]) -> bool:
+    return bool(
+        history
+        and history[-1].get("role") == "user"
+        and _is_stop_request(str(history[-1].get("content") or ""))
+    )
+
+
 class EnglishTutor(BaseAgent):
     SUBJECT = "english"
 
@@ -2656,7 +2765,7 @@ CRITICAL RULE: You are the sole judge of points. NEVER award points if the user 
     
     async def get_llm_response(self, conversation_history: List[Dict], user_profile: Dict) -> Tuple[str, int, Optional[str], Optional[bool], int, Optional[str]]:
         """Get a response from the real OpenAI model (falling back to
-        gpt-4o-mini), using the gender-, interest-, long-term-memory-aware
+        gpt-6.2-sol), using the gender-, interest-, long-term-memory-aware
         bilingual system prompt and the unified user memory layer. Returns
         (reply_text, points_earned).
         """
@@ -2749,6 +2858,38 @@ CRITICAL RULE: You are the sole judge of points. NEVER award points if the user 
                 "אסור לבקש משפטים בתורות הקרובים. זוהי הוראה מחייבת."
             )
 
+        # The mirror-image failure on gpt-6-luna: at mid/high tiers it
+        # stochastically resolves the Hebrew-first rule as Hebrew-ONLY and
+        # pushes zero English for a whole lesson (QA bot, 8.12 - נויה, tier
+        # 5). A 2-turn assistant-side drought gets a mandatory English-push
+        # check - never on a stop-request turn, where new drills are banned.
+        if _immersion_tier(course_cefr, user_profile.get("grade_level")) >= 3 \
+                and _assistant_english_drought(conversation_history) >= 2 \
+                and not _last_user_is_stop(conversation_history):
+            system_prompt += (
+                "\n\nבדיקת מערכת: בשני תורי המנטור האחרונים לא הופיעה אנגלית כלל, "
+                "ותלמיד/ה זה ברמת הטבילה בינונית-גבוהה. זוהי הוראה מחייבת: בתור הזה "
+                "חובה לשלב אנגלית - מילה חדשה או משפט תרגול קצר באנגלית עם הסבר "
+                "עברי מיד אחריו, ומשימה שהתלמיד/ה מגיב/ה לה באנגלית בסוף. "
+                "אסור לענות בעברית בלבד."
+            )
+
+        # gpt-6-luna also ends turns flat ("יפה מאוד.") with no task for the
+        # child - the lesson-flow rule gets ignored stochastically (QA bot,
+        # 8.12: ינאי had 4 taskless turns). The turn right after a taskless
+        # reply gets a mandatory end-with-a-task check - never on a
+        # stop-request turn, where a warm goodbye is the correct ending.
+        _prev_reply = _last_assistant_reply(conversation_history)
+        if _prev_reply and _reply_lacks_task(_prev_reply) \
+                and not _last_user_is_stop(conversation_history):
+            system_prompt += (
+                "\n\nבדיקת מערכת: התגובה הקודמת שלך הסתיימה בלי משימה, שאלה או "
+                "בקשת חזרה - התלמיד/ה נשאר/ה בלי כלום לעשות. זוהי הוראה מחייבת: "
+                "התגובה הזו חייבת להסתיים במשימה קונקרטית, שאלה או בקשת חזרה "
+                "(למשל 'תגיד/י dog!' או 'מה החיה שאוהבת חלב?') - לעולם לא סיום "
+                "פסיבי כמו 'יפה מאוד.'"
+            )
+
         # Inject cross-agent memory context so the tutor feels like a companion.
         if user_id:
             memory_context = await self._memory_context(user_id, f"koko_{self.SUBJECT}")
@@ -2757,6 +2898,11 @@ CRITICAL RULE: You are the sole judge of points. NEVER award points if the user 
 
         raw = await self._call_llm(system_prompt, conversation_history, max_tokens=450, json_response=True)
         reply_text, points_earned, skill_id, answer_correct, hints_used = _parse_json_reply(raw)
+        if reply_text == _JSON_ERROR_REPLY:
+            # Empty/broken completion - retry once rather than showing the
+            # child a dead-end error bubble (QA bot, 8.12).
+            raw = await self._call_llm(system_prompt, conversation_history, max_tokens=450, json_response=True)
+            reply_text, points_earned, skill_id, answer_correct, hints_used = _parse_json_reply(raw)
         gesture = _parse_gesture(raw)
 
         # A chat lesson that reached its summary counts the same as a

@@ -1152,7 +1152,7 @@ async def speech(request: SpeakRequest):
 @app.post("/api/tutor/transcribe")
 async def transcribe(file: UploadFile = File(...), subject: str = Form("math")):
     """
-    Transcribe an uploaded audio file using OpenAI's Whisper-1 model.
+    Transcribe an uploaded audio file using OpenAI's gpt-transcribe model.
     Used as a fallback for mobile browsers that do not support Web Speech API.
     The subject selects the transcription language (English lessons must not
     force Hebrew output or a child's English comes out as Hebrew gibberish).
@@ -1164,7 +1164,7 @@ async def transcribe(file: UploadFile = File(...), subject: str = Form("math")):
     except RuntimeError:
         return {"error": "OPENAI_API_KEY is not configured."}
     except Exception as e:
-        logger.exception("Whisper transcription request failed")
+        logger.exception("Transcription request failed")
         return {"text": ""}
 
 

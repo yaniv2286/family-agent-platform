@@ -327,3 +327,66 @@ admin grid card in index.html navigates there. The compact land panel in
 `static/dashboard.html` still exists unchanged.
 
 
+## OpenAI model migrations (shutdown dates)
+
+Official source: https://developers.openai.com/api/docs/deprecations
+
+| Model | Where used | Shutdown | Replacement |
+|---|---|---|---|
+| `gpt-4o` | THE TEACHING BRAIN - primary tutor model | **2027-01-14** | DONE 2026-12-08: `PRIMARY_MODEL="gpt-6-luna"` in tutors.py |
+| `gpt-4o-mini` | tutor fallback, study-material condensation, memory summaries, scout digests | **2027-01-14** | DONE 2026-12-08: callers use `gpt-6-luna`; the fallback tier is `gpt-6.2-sol` (`FALLBACK_MODEL`) |
+| `tts-1` | fallback TTS | 2027-01-06 | DONE 2026-12-08: migrated to `gpt-audio-1.5` via chat completions audio modality (NOT deprecated) |
+| `whisper-1` | child speech transcription | 2027-02-26 | DONE 2026-12-08: primary is `gpt-transcribe`; whisper-1 remains ONLY as the BadRequestError fallback - remove that branch after its shutdown |
+
+### Post-migration validation (mandatory before deploy)
+
+- DONE: model swap (tutors.py constants + call sites, study_materials.py via
+  defaults, memory/scout/meal/orchestrator calls via `call_llm` defaults,
+  land `LAND_LLM_MODEL` default, QA-bot personas) and the mock test suite.
+- PENDING / CRITICAL: teaching quality is model-dependent. All deterministic
+  injection points and prompts were tuned against gpt-4o behavior. The full
+  QA gate (`simulate_children.py` ALL PASS, `simulate_meal_flow.py`) must be
+  re-validated against the real models; expect new stochastic-compliance
+  failures needing new deterministic guards (same pattern as the 2026-12-08
+  fixes).
+- NOTE: `gpt-6-luna`/`gpt-6.2-sol` are in `_NEWER_MODELS` - every call uses
+  `max_completion_tokens` and no temperature override.
+- Deploy only after both QA bots pass.
+
+### Notes from the 2026-12-08 session
+
+- `gpt-audio-1.5` TTS fallback was NEVER verified against the real API (tests
+  are mocked). If ElevenLabs fails and the fallback fires with weird speech,
+  check the verbatim-reading system prompt first.
+- Everything is still uncommitted in git - commit soon.
+
+
+### Migration status update (2026-12-08, code DONE + all gates green - not deployed)
+
+Model swaps DONE: PRIMARY_MODEL=gpt-6-luna, FALLBACK_MODEL=gpt-6.2-sol, both in
+_NEWER_MODELS; scout/land/simulate_children use gpt-6-luna; transcription
+primary=gpt-transcribe (whisper-1 legacy fallback kept). gpt-6-luna is a
+REASONING model (default effort medium) - latency rose noticeably in QA;
+consider reasoning_effort tuning if production feels slow.
+
+Reasoning-model fixes that were required (all in tutors.py unless noted):
+
+- `_build_completion_kwargs` adds REASONING_HEADROOM (1200) on top of the
+  caller's max_tokens for _NEWER_MODELS. Root cause verified live: luna burned
+  all 450 completion tokens on reasoning -> finish_reason=length, empty reply
+  (~40% of calls). Insight extraction and default callers were equally starved.
+- Task-ending guard: when the previous assistant reply lacks a task/question
+  (heuristic `_reply_lacks_task`), a "בדיקת מערכת" injection demands a concrete
+  task - added to BOTH tutors. Skipped on lesson openings (empty history).
+- English drought guard for high tiers symmetric to the existing low-tier
+  guard (uses `_turns_without_english` + stop-request detector).
+- simulate_children.py: the session-reopen probe POST is bucketed "chat" not
+  "non_llm" (ASGITransport waits for the background update_tutor_memory LLM
+  summary, which is LLM-paced on a reasoning model). perf_report() now prints
+  its fail strings - latency failures were previously counted but invisible.
+
+Validation (2026-12-08): 518/518 mock tests PASS; children QA bot ALL PASS
+(exit 0); meal QA bot ALL PASS; Postgres lane test_meal_coach.py 76 PASS.
+Known noise, not a defect: update_tutor_memory sometimes logs "Discarding
+invalid profile summary" - the validator correctly rejects meta-responses
+from the new model and keeps the old summary.

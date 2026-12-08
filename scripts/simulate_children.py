@@ -274,7 +274,10 @@ async def child_reply(persona: str, history: list, last_msg: str) -> str:
         for m in history[-8:]
     )
     resp = await client.chat.completions.create(
-        model="gpt-4o-mini", temperature=0.7, max_tokens=60,
+        # gpt-6 family takes max_completion_tokens, not max_tokens, and
+        # burns reasoning tokens inside that budget - leave headroom or the
+        # persona reply comes back empty.
+        model="gpt-6-luna", max_completion_tokens=800,
         messages=[
             {"role": "system", "content": persona + "\nYou are the CHILD, never the tutor. Reply ONLY with your short answer as the child would say it - no praising yourself, no asking the next question, no quotes, no narration."},
             {"role": "user", "content": f"Conversation:\n{conv}\nTUTOR just said: {last_msg}\nYour reply:"},
@@ -659,7 +662,11 @@ async def simulate_chat(client, kid, turns, verbose, subject="english") -> list[
         body = {"user_id": user.id, "messages": [], "idempotency_key": str(uuid.uuid4())}
         if subject != "english":
             body["subject"] = "math"
-        r = await timed(client, "POST", url, "non_llm", json=body,
+        # Bucket as "chat": the nudge itself is deterministic, but under
+        # ASGITransport the response completes only after the background
+        # update_tutor_memory summary - an LLM-paced task. Measuring it as
+        # non_llm fails the 5s budget on reasoning models (8.12, gpt-6-luna).
+        r = await timed(client, "POST", url, "chat", json=body,
                         headers={"x-app-pin": pin}, timeout=30)
         if r.status_code != 200:
             fails.append(f"session-reopen probe: {r.status_code}")

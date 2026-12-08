@@ -452,8 +452,8 @@ async def _extract_candidates(items: List[dict]) -> List[dict]:
             system_prompt,
             [{"role": "user", "content": block}],
             max_tokens=2000,
-            primary_model="gpt-4o-mini",
-            fallback_model="gpt-4o-mini",
+            primary_model="gpt-6-luna",
+            fallback_model="gpt-6.2-sol",
             json_response=True,
         )
         data = json.loads(raw)

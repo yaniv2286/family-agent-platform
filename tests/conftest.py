@@ -114,7 +114,8 @@ def mock_openai(monkeypatch):
             choices=[
                 MagicMock(
                     message=MagicMock(
-                        content='{"reply_text": "תשובת ניסיון", "points_earned": 3}'
+                        content='{"reply_text": "תשובת ניסיון", "points_earned": 3}',
+                        audio=MagicMock(data="ZmFrZS1tcDMtYnl0ZXM="),
                     )
                 )
             ],
