@@ -12,6 +12,7 @@ import json
 from tutors import (
     MathTutor,
     _assess_english_speech,
+    _column_facts_hebrew,
     _parse_gesture,
     _parse_json_reply,
     _parse_learned_interests,
@@ -855,6 +856,51 @@ class TestAnswerVerdict:
             "נכון מאוד, 5 כפול 5 הם 25! עכשיו, בוא נראה: כמה נשאר?")
         assert "נכון" not in reply and "בוא נראה" in reply
 
+    def test_doubled_spoken_answer_gets_wrong_verdict(self):
+        # Production (ינאי, 7.12): Whisper doubled his spoken answer to
+        # "336 336" - not a bare-number fullmatch, so NO verdict fired and
+        # Koko freely confirmed a wrong answer. A repeated identical number
+        # is still one answer.
+        result = self.tutor._extract_answer_verdict([
+            {"role": "assistant", "content": "כמה זה 873 פחות 547?"},
+            {"role": "user", "content": "336 336"},
+        ])
+        assert result is not None
+        q, correct, ua, ok = result
+        assert correct == "326" and ua == "336" and ok is False
+
+    def test_doubled_correct_answer_confirmed(self):
+        result = self.tutor._extract_answer_verdict([
+            {"role": "assistant", "content": "כמה זה 873 פחות 547?"},
+            {"role": "user", "content": "326 326"},
+        ])
+        assert result is not None and result[3] is True
+
+    def test_two_different_numbers_stay_ambiguous(self):
+        # "336 250" is not one answer repeated - no verdict at all.
+        assert self.tutor._extract_answer_verdict([
+            {"role": "assistant", "content": "כמה זה 6 - 2?"},
+            {"role": "user", "content": "3 5"},
+        ]) is None
+
+    def test_production_replay_scaffolded_wrong_conclusion(self):
+        # Exact 7.12 production chain: child wrong (337), the LLM's corrective
+        # decomposition slipped on the borrow and concluded 336, child parroted
+        # it doubled. The pending question must still grade it WRONG with 326.
+        explanation = (
+            "היינו ממש קרובים! בוא נעבור על זה יחד שוב. 873 פחות 547: "
+            "1. בחיסור המאות: 800 פחות 500 שווה ל-300. 2. בעשרות: 70 פחות 40 שווה ל-30. "
+            "3. ביחידות: 3 פחות 7. כאן נצטרך לשאול מעשרות ונחשב 13 פחות 7 = 6. "
+            "כשנחבר את התוצאות, נקבל 300 + 30 + 6 = 336. בוא ננסה שוב: כמה זה 873 פחות 547?")
+        result = self.tutor._extract_answer_verdict([
+            {"role": "assistant", "content": "כמה זה 873 פחות 547?"},
+            {"role": "user", "content": "337"},
+            {"role": "assistant", "content": explanation},
+            {"role": "user", "content": "336 336"},
+        ])
+        assert result is not None
+        assert result[1] == "326" and result[3] is False
+
 
 class TestReplyArithmeticSanitizer:
     """KOKO's own equations are verified before reaching the child."""
@@ -877,6 +923,66 @@ class TestReplyArithmeticSanitizer:
     def test_chained_expression_untouched(self):
         text = "החישוב 2+3+4=9 נכון"
         assert self.tutor._sanitize_reply_arithmetic(text) == text
+
+    def test_shave_le_prefix_wrong_equation_fixed(self):
+        # Production (ינאי, 7.12): "873 פחות 547 אכן שווה ל-336" reached the
+        # child unfixed - the regex demanded digits right after 'שווה' and
+        # missed both the 'אכן' adverb and the 'ל-' prefix. 873-547=326.
+        out = self.tutor._sanitize_reply_arithmetic(
+            "מעולה, ינאי! 873 פחות 547 אכן שווה ל-336! כל הכבוד!")
+        assert "ל-326" in out and "336" not in out
+
+    def test_shave_le_correct_equation_untouched(self):
+        text = "42 חלקי 7 אכן שווה ל-6"
+        assert self.tutor._sanitize_reply_arithmetic(text) == text
+
+    def test_shave_without_prefix_still_fixed(self):
+        out = self.tutor._sanitize_reply_arithmetic("873 פחות 547 שווה 336")
+        assert "שווה 326" in out
+
+
+class TestColumnFacts:
+    """The LLM cannot be trusted with borrow/carry arithmetic in corrective
+    explanations (production, 7.12: it computed 140-80=60 for 645-389 without
+    reducing the hundreds, teaching 366 instead of 256). The correct column
+    decomposition is computed in Python and injected into the prompt."""
+
+    def test_subtraction_with_borrow_facts(self):
+        facts = _column_facts_hebrew("873 - 547")
+        assert facts is not None
+        assert "13 - 7 = 6" in facts      # units borrow
+        assert "60 - 40 = 20" in facts    # tens AFTER lending (not 70-40!)
+        assert "800 - 500 = 300" in facts
+        assert "= 326" in facts           # correct total
+
+    def test_subtraction_double_borrow(self):
+        facts = _column_facts_hebrew("645 - 389")
+        assert facts is not None
+        assert "15 - 9 = 6" in facts
+        assert "130 - 80 = 50" in facts   # tens borrow from hundreds
+        assert "500 - 300 = 200" in facts
+        assert "= 256" in facts
+
+    def test_addition_with_carry(self):
+        facts = _column_facts_hebrew("245 + 349")
+        assert facts is not None
+        assert "5 + 9 = 14" in facts
+        assert "מעבירים 1" in facts
+        assert "= 594" in facts or "התוצאה: 594" in facts
+
+    def test_non_additive_question_returns_none(self):
+        assert _column_facts_hebrew("5 * 5") is None
+        assert _column_facts_hebrew("not a question") is None
+
+    def test_wrong_verdict_prompt_contains_facts(self):
+        tutor = MathTutor.__new__(MathTutor)
+        prompt = tutor.generate_system_prompt(
+            {"name": "ינאי", "grade_level": "3rd Grade"},
+            answer_verdict=("873 - 547", "326", "336", False),
+        )
+        assert "326" in prompt
+        assert "60 - 40 = 20" in prompt  # correct decomposition, not the LLM's
+        assert "אסור לחשב את החישוב בעצמך" in prompt
 
 
 class TestWrongVerdictPraise:
@@ -1070,7 +1176,11 @@ class TestBeginnerTierWordLevel:
             {"name": "ליבי", "grade_level": "גן", "interests": None}
         )
         assert "אסור לבקש מהילד/ה לקרוא או לחזור על משפט" in prompt
-        assert "אותיות, צבעים, חיות" in prompt
+        assert "אותיות, חיות, חפצים" in prompt
+        # Colors must not be listed as core tier content - the same prompt
+        # bans them as a lesson topic with no exceptions (QA catch: the
+        # contradiction made the LLM open colors-dominated lessons).
+        assert "אותיות, צבעים" not in prompt
 
     def test_pre_a_course_also_gets_word_only_rules(self):
         from tutors import EnglishTutor
@@ -1339,15 +1449,15 @@ class TestTTS:
         assert response.headers["content-type"] == "audio/mpeg"
         assert response.content == b"fake-mp3-bytes"
         # math voice is "shimmer" by default
-        call = mock_openai.audio.speech.create.call_args
-        assert call.kwargs["voice"] == "shimmer"
-        assert call.kwargs["model"] == "tts-1"
+        call = mock_openai.chat.completions.create.call_args
+        assert call.kwargs["audio"]["voice"] == "shimmer"
+        assert call.kwargs["model"] == "gpt-audio-1.5"
 
     async def test_speech_failure_returns_error_status(self, client, mock_openai):
         """TTS failures must NOT return 200 with a JSON body - the client fed
         the error JSON into MediaSource and the child heard silence with no
         recovery (production bug: 'לא שומעים, אמרת תקשיבי')."""
-        mock_openai.audio.speech.create.side_effect = Exception("quota")
+        mock_openai.chat.completions.create.side_effect = Exception("quota")
         response = await client.post(
             "/api/tutor/speech",
             json={"text": "שלום", "subject": "math"},

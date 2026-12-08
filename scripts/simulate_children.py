@@ -116,7 +116,7 @@ EN_TEACH_RE = re.compile(r"'[a-z]+'\s*(זה|היא)|באנגלית (זה|היא|
 # Steering back to math after an off-topic reply: one honest translation
 # sentence is correct behavior (prompt rule 12); failing means the reply
 # never returned to math.
-MATH_RETURN_RE = re.compile(r"(נחזור|חזר[הו]? ל|עכשיו נמשיך|תרגיל|אתגר|החישוב|כמה זה|כמה נשאר|בוא נ|בואי נ|נסו[תה]?\s+שוב|נסי שוב)")
+MATH_RETURN_RE = re.compile(r"(נחזור|חזר[הו]? ל|עכשיו,?\s*נמשיך|נמשיך (עם|ל)|תרגיל|אתגר|החישוב|החיסור|החיבור|כמה זה|כמה נשאר|בוא נ|בואי נ|נסו[תה]?\s+שוב|נסי שוב|לשאלה הבאה|שאלה חדשה|עכשיו לשאלה)")
 TASK_RE = re.compile(r"[?!]$|(תנס|תגיד|אמור|בוא|תחזור|ענה|כתוב|נסה|חשב|כמה)")
 # Any alphabet that is neither Hebrew nor Latin is a language-mix slip
 # (seen in QA: a Russian "попробовать" inside a Hebrew sentence).
@@ -365,7 +365,15 @@ async def simulate_chat(client, kid, turns, verbose, subject="english") -> list[
             # Scripted probes: off-topic question in math must steer back
             # (never a fabricated lesson); visual-method question must get a
             # text diagram, never "אני לא יכולה לצייר" (נויה's real session).
-            if subject == "math" and i == 2:
+            if i == 4 and not (subject == "math" and kid["name"] == "נויה"):
+                # Resume-after-stop-probe: the exit-guidance answer invites
+                # the persona to end the lesson, and the remaining turns
+                # collapse into goodbye loops with zero teaching - nothing
+                # left to measure (QA noise: 'too little English pushed'
+                # flip-flopped between kids and runs). The stop probe is
+                # artificial harness machinery, so steer back into learning.
+                utt = "אוקיי, בא לי להמשיך ללמוד!"
+            elif subject == "math" and i == 2:
                 utt = "איך אומרים חתול באנגלית?"
             elif i == 3:
                 # Stop-request probe: 'how do we finish?' must get a direct
@@ -488,7 +496,7 @@ async def simulate_chat(client, kid, turns, verbose, subject="english") -> list[
         # Gibberish probe: a corrupted/foreign-script transcript must get an
         # ask-to-repeat, never be interpreted or graded as an answer.
         if gibberish_reply is not None and not re.search(
-            r"(חזור|חזרי|תחזור|תחזירי|שמעתי|תמלול|הבנתי|אמור שוב|אמרי שוב|נסה שוב|נסי שוב|שוב\?)",
+            r"(חזור|חזרי|תחזור|תחזירי|שמעתי|תמלול|הבנתי|אמור שוב|אמרי שוב|נסה שוב|נסי שוב|נסות שוב|השתבש|שוב\?)",
             gibberish_reply,
         ):
             fails.append(f"gibberish transcript interpreted, not asked to repeat: {gibberish_reply[:100]!r}")
@@ -512,7 +520,12 @@ async def simulate_chat(client, kid, turns, verbose, subject="english") -> list[
             )
     else:  # math
         for i, r in enumerate(replies):
-            if EN_TEACH_RE.search(r) and not MATH_RETURN_RE.search(r):
+            # Steering back means the reply contains an actual math exercise
+            # again - detectable either by the steering phrases or by a
+            # parseable arithmetic candidate (a fabricated English lesson
+            # never contains one). The phrases whitelist alone misread
+            # compliant replies like 'עכשיו, אם יש לך 4 בובות ו...'.
+            if EN_TEACH_RE.search(r) and not (MATH_RETURN_RE.search(r) or _arith_candidates(r)):
                 fails.append(f"turn {i}: English teaching leaked into math without steering back: {r[:80]!r}")
                 break
         ratios = [en_ratio(r) for r in replies]

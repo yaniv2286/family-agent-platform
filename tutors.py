@@ -58,6 +58,37 @@ _unavailable_models: dict = {}
 _MODEL_RETRY_AFTER_SECONDS = 90
 
 
+# Shown when the model returns an empty/broken completion. Callers retry
+# once before letting this reach a child (QA bot, 8.12: a bare-JSON turn
+# surfaced as the stop-probe answer and read as ignoring the child).
+def _fix_gendered_address(text: str, gender: str) -> str:
+    """Deterministically rewrite second-person address forms that contradict the
+    child's gender (live QA: the opening turn sometimes greets נויה with 'בוא').
+    Only unambiguous second-person forms are rewritten: 'בוא'/'בואי' are always
+    imperative address (the infinitive carries a prefix letter) and 'אתה' is always
+    the masculine pronoun. 'תנסה' can be 3rd-person future and 'מוכן' can describe
+    an object ('השיעור מוכן') - rewriting those could corrupt correct text."""
+    if not text or gender not in ("male", "female"):
+        return text
+    wb = r"(?<!\w)"  # Hebrew-safe word boundary (Unicode-aware)
+    if gender == "female":
+        pairs = (
+            (wb + r"בוא(?=\s)", "בואי"),
+            (wb + r"אתה(?!\w)", "את"),
+        )
+    else:
+        pairs = (
+            (wb + r"בואי(?=\s)", "בוא"),
+        )
+    out = text
+    for pat, rep in pairs:
+        out = re.sub(pat, rep, out)
+    return out
+
+
+_JSON_ERROR_REPLY = "סליחה, נתקלתי בבעיה קטנה. בוא ננסה שוב?"
+
+
 def _parse_json_reply(raw: str) -> Tuple[str, int, Optional[str], Optional[bool], int]:
     """Parse the LLM's JSON reply before it ever reaches the frontend or TTS.
 
@@ -134,7 +165,7 @@ def _parse_json_reply(raw: str) -> Tuple[str, int, Optional[str], Optional[bool]
     # An empty reply or a bare JSON blob (e.g. "{}") shows up as a broken
     # bubble in the UI — return a friendly retry instead.
     if not stripped or stripped.startswith("{"):
-        return ("סליחה, נתקלתי בבעיה קטנה. בוא ננסה שוב?", 1, None, None, 0)
+        return (_JSON_ERROR_REPLY, 1, None, None, 0)
     return (final, 1, None, None, 0)
 
 
@@ -1176,6 +1207,79 @@ def _last_hebrew_number(text: str) -> Optional[float]:
     return result
 
 
+_HEB_PLACES = ["יחידות", "עשרות", "מאות", "אלפים", "עשרות אלפים", "מאות אלפים"]
+
+
+def _column_facts_hebrew(question: str) -> Optional[str]:
+    """Correct place-value column facts for an integer + or - question like
+    '873 - 547' - computed in Python, never by the LLM. Injected into the
+    system prompt on a wrong verdict so the corrective explanation cannot
+    slip on borrowing/carrying (production, 7.12: the LLM wrote 70-40=30
+    for 873-547, forgetting the tens lend to the units, and taught ינאי
+    that 873-547=336 and 645-389=366 - both wrong)."""
+    m = re.fullmatch(r"(\d+)\s*([+\-])\s*(\d+)", question.strip())
+    if not m:
+        return None  # only +/- decompose; * and / keep the final-answer fact
+    a_s, op, b_s = m.groups()
+    a, b = int(a_s), int(b_s)
+    if a > 999999 or b > 999999 or (op == "-" and b > a):
+        return None
+    da = [int(d) for d in str(a)]
+    db = [int(d) for d in str(b).rjust(len(da), "0")]
+    n = len(da)
+    total = a + b if op == "+" else a - b
+
+    if op == "-":
+        # Simulate lending right-to-left: top[i] is the digit after lending
+        # to the column on its right; borrow_in[i] is the +10 a column gets
+        # when it must borrow. This is exactly where the LLM slips.
+        top = list(da)
+        borrow_in = [0] * n
+        for i in range(n - 1, -1, -1):
+            if top[i] + borrow_in[i] < db[i] and i > 0:
+                j = i - 1
+                while j > 0 and top[j] == 0:
+                    top[j] = 9
+                    j -= 1
+                top[j] -= 1
+                borrow_in[i] = 10
+        steps = []
+        parts = []
+        for i in range(n - 1, -1, -1):
+            place_idx = n - 1 - i
+            place = 10 ** place_idx
+            tval = (top[i] + borrow_in[i]) * place
+            bval = db[i] * place
+            if tval == 0 and bval == 0:
+                continue
+            diff = tval - bval
+            name = _HEB_PLACES[place_idx]
+            note = " (אחרי שאילה)" if borrow_in[i] else ""
+            steps.append(f"{name}: {tval} - {bval} = {diff}{note}")
+            parts.append(diff)
+        parts_desc = " + ".join(str(p) for p in parts)
+        return (f"פירוק העמודות הנכון של {a} - {b} (חושב על ידי המערכת, לא על ידך): "
+                + "; ".join(steps)
+                + f". סכום השלבים: {parts_desc} = {total}.")
+    # addition with carries
+    carry = 0
+    steps = []
+    for i in range(n - 1, -1, -1):
+        place_idx = n - 1 - i
+        name = _HEB_PLACES[place_idx]
+        s = da[i] + db[i] + carry
+        digit = s % 10
+        carry_in = carry
+        carry = s // 10
+        carry_note = f" + {carry_in} (העברה)" if carry_in else ""
+        out_note = f", רושמים {digit} ומעבירים {carry}" if carry and i > 0 else ""
+        steps.append(f"{name}: {da[i]} + {db[i]}{carry_note} = {s}{out_note}")
+    return (f"פירוק העמודות הנכון של {a} + {b} (חושב על ידי המערכת, לא על ידך): "
+            + "; ".join(steps)
+            + f". התוצאה: {total}.")
+
+
+
 class MathTutor(BaseAgent):
     SUBJECT = "math"
 
@@ -1346,6 +1450,15 @@ class MathTutor(BaseAgent):
             return True
         if re.fullmatch(r"-?\d+(?:\.\d+)?[.!]?", t):
             return True
+        # Speech transcription often doubles the answer ("336 336") - the
+        # child said the number once but Whisper writes it twice. Treat a
+        # repetition of the SAME number as a bare answer (production: ינאי's
+        # doubled '336 336' escaped the verdict and a wrong answer was
+        # praised). Two DIFFERENT numbers stay ambiguous - no verdict.
+        if re.fullmatch(r"-?\d+(?:\.\d+)?(?:[,\s]+-?\d+(?:\.\d+)?)+[.!]?", t):
+            parts = re.findall(r"\d+(?:\.\d+)?", t)
+            if len(set(parts)) == 1:
+                return True
         m = _HEB_NUM_SEQ_RE.search(t)
         if m:
             remainder = (t[:m.start()] + t[m.end():]).strip(" ,!.?\"'״")
@@ -1518,10 +1631,15 @@ class MathTutor(BaseAgent):
             return _finish(match.group(0), value, match.end())
         return None
 
+    # The equality tail must cover how KOKO actually writes results:
+    # "שווה ל-6" (the common ל-prefix), adverbs before the marker
+    # ("אכן שווה", "באמת שווה"). Production miss: "873 פחות 547 אכן שווה
+    # ל-336" - a false equation that reached the child unfixed because the
+    # regex demanded the digits immediately after 'שווה'.
     _REPLY_EQ_RE = re.compile(
         r"(?<![\d.])(\d+(?:\.\d+)?)\s*"
         r"([-+*/×x:÷−]|פחות|מינוס|ועוד|פלוס|כפול|פעמים|חלקי|לחלק)\s*"
-        r"(\d+(?:\.\d+)?)\s*(?:=|שווה|זה|יוצא)\s*(\d+(?:\.\d+)?)(?!\d)")
+        r"(\d+(?:\.\d+)?)\s*(?:(?:אכן|באמת)\s+)?(?:=|שווה|זה|יוצא)\s*(?:ל-?\s*)?(\d+(?:\.\d+)?)(?!\d)")
 
     def _sanitize_reply_arithmetic(self, text: str) -> str:
         """Verify every explicit 'A op B = C' KOKO writes and fix the result
@@ -1554,6 +1672,7 @@ class MathTutor(BaseAgent):
     # wrong 'עשרים').
     _PRAISE_WORDS = (
         r"כל הכבוד|מעולה|נהדר|איזה יופי|יופי|מושלם|מדהים|פנטסטי|וואו|נפלא|"
+        r"כיוון מצוין|מצוין|אלופה|אלוף|"
         r"נכון מאוד|נכון לגמרי|ממש נכון|נכון|בדיוק|מדויק|תשובה נכונה|"
         r"(?:אתה|את) צודקת?|צודקת?"
     )
@@ -1630,6 +1749,13 @@ class MathTutor(BaseAgent):
                     f'התשובה של התלמיד/ה שגויה: אסור לשבח אותה, אסור לומר שהיא נכונה, '
                     f'ואסור לפתוח את התשובה במילות שבח כמו מעולה/נהדר/כל הכבוד - התחל/י ישר בתיקון העדין. '
                     f'הדרכ/י בעדינות צעד-צעד לחישוב הנכון ותן/י לילד/ה לנסות שוב.')
+                facts = _column_facts_hebrew(question)
+                if facts:
+                    correct_answer_line += (
+                        f'\n{facts}\n'
+                        f'חובה: אם את/ה כותב/ת פירוק צעד-צעד, השתמש/י בשלבים האלה בדיוק כפי שהם - '
+                        f'אסור לחשב את החישוב בעצמך ואסור לסטות מהם, כי טעות שאילה אחת מלמדת את הילד/ה חשבון שגוי. '
+                        f'התוצאה הסופית שתכתוב/י חייבת להיות {correct_value} בדיוק.')
 
 
         user_expression_line = ""
@@ -1765,6 +1891,12 @@ CRITICAL RULE: You are the sole judge of points. NEVER award points if the user 
         nudge = _pending_nudge(recent_history, conversation_history, child_name)
         if nudge is not None:
             return nudge, 0, None, None, 0, None
+        if conversation_history and conversation_history[-1].get("role") == "user"                 and _transcript_is_noise(str(conversation_history[-1].get("content") or "")):
+            # Foreign-script/meta/noise transcripts can never be real answers.
+            # Short-circuit deterministically instead of trusting the LLM to
+            # comply with the injection - it stochastically 'interpreted'
+            # Arabic noise as an answer even with the system-check (QA, 8.12).
+            return _REPEAT_REQUEST_REPLY, 0, None, None, 0, "listen"
         parent_directives = [d.message for d in await memory_manager.get_active_directives(child_name, self.SUBJECT, limit=3)]
         answer_verdict = self._extract_answer_verdict(conversation_history)
         user_expression = self._extract_user_expression_eval(conversation_history)
@@ -1780,6 +1912,21 @@ CRITICAL RULE: You are the sole judge of points. NEVER award points if the user 
             system_prompt += (
                 "\n\nבדיקת מערכת: ההודעה האחרונה של התלמיד/ה נראית כמו תמלול קול שגוי או ריק - "
                 "בקש/י בחיבוב שיחזור/תחזור על התשובה. אסור לנחש משמעות ואסור לסמן תשובה כשגויה."
+            )
+        if conversation_history and conversation_history[-1].get("role") == "user" and _difficulty_drop_signal(str(conversation_history[-1].get("content") or "")):
+            system_prompt += (
+                "\n\nבדיקת מערכת: התלמיד/ה אמר/ה עכשיו שדבר לא ברור. זוהי פקודה מחייבת: "
+                "נטוש/י לגמרי את הבעיה הנוכחית - אסור להסביר אותה שוב ואסור להציג את שיטת המלבן "
+                "או כל טבלה/תרשים. חזור/י לדוגמה חדשה עם מספרים שלמים קטנים (חד-ספרתיים) וחפצים "
+                "אמיתיים (ממתקים, כפתורים), משפט אחד קצר בכל פעם. אם מציגים חלוקה ויזואלית - רק "
+                "שורת אימוג'י אחת, לעולם לא קווי ASCII או בלוק קוד. זוהי הוראה מחייבת, לא המלצה."
+            )
+        if conversation_history and conversation_history[-1].get("role") == "user" and _english_question_in_math(str(conversation_history[-1].get("content") or "")):
+            system_prompt += (
+                "\n\nבדיקת מערכת: התלמיד/ה שאל/ה עכשיו שאלה על אנגלית באמצע שיעור חשבון. "
+                "זוהי הוראה מחייבת: ענה/י במשפט אחד קצר בלבד (או אמור/י שזה שייך לשיעור אנגלית), "
+                "ובאותה הודעה חזור/י מיד לחשבון עם תרגיל חדש וקונקרטי - המשפט האחרון בהודעה חייב "
+                "להיות תרגיל או שאלת חשבון. אסור להפוך את זה לשיעור אנגלית ואסור לסיים בלי תרגיל חשבון."
             )
 
         # Inject cross-agent memory context so the tutor feels like a companion.
@@ -1803,6 +1950,17 @@ CRITICAL RULE: You are the sole judge of points. NEVER award points if the user 
         wrong = (answer_verdict and not answer_verdict[3]) or (user_expression and user_expression[2] is False)
         if wrong:
             reply_text = self._sanitize_wrong_verdict_praise(reply_text)
+        # Deterministic ground truth beats the LLM's self-grading: when the
+        # verdict exists, IT decides answer_correct (production, 7.12: the
+        # model confirmed 873-547=336 and self-graded 'correct' - mastery
+        # counted a wrong answer as mastered).
+        if answer_verdict is not None:
+            if answer_correct is not None and answer_correct != answer_verdict[3]:
+                logger.warning("LLM self-grade contradicted deterministic verdict",
+                               llm_answer_correct=answer_correct, verdict=answer_verdict[3])
+            answer_correct = answer_verdict[3]
+        elif user_expression is not None and user_expression[2] is not None:
+            answer_correct = user_expression[2]
         gesture = _parse_gesture(raw)
 
         # Extract and store insights in the background so the tutor keeps learning.
@@ -1815,6 +1973,9 @@ CRITICAL RULE: You are the sole judge of points. NEVER award points if the user 
                 reply_text,
             )
 
+        reply_text = _fix_gendered_address(
+            reply_text, get_gender((user_profile or {}).get("name") or "")
+        )
         return reply_text, points_earned, skill_id, answer_correct, hints_used, gesture
 
     def extract_profile_info(self, messages: List[Dict]) -> Dict:
@@ -2020,6 +2181,27 @@ def _color_drill_streak(conversation_history: List[Dict]) -> int:
     return streak
 
 
+def _transcript_is_noise(text: str) -> bool:
+    """Unrecoverable ASR noise: foreign-script letters, zero alphanumeric
+    content, or a Whisper meta echo. Unlike _transcript_needs_repeat (which
+    also fires for borderline short utterances the LLM may still legitimately
+    handle, like a bare digit answer), noise input can NEVER be a real
+    answer - so it gets a deterministic ask-to-repeat without an LLM call.
+    (QA bot, 8.12: the LLM stochastically 'interpreted' Arabic-script noise
+    even with the system-check injection.)"""
+    t = (text or "").strip()
+    stripped = re.sub(r"[\s.,!?;:'\"-]+", "", t)
+    if re.fullmatch(r"[A-Za-z]+:", t):
+        return True
+    foreign = [c for c in stripped if c.isalpha() and not ("֐" <= c <= "׿" or c.isascii())]
+    if foreign:
+        return True
+    return bool(t) and not any(c.isalnum() for c in stripped) or not stripped
+
+
+_REPEAT_REQUEST_REPLY = "לא שמעתי טוב - נראה לי שהמיקרופון התבלבל. אפשר לומר שוב?"
+
+
 def _transcript_needs_repeat(text: str) -> bool:
     """Whisper sometimes returns empty, foreign-script, or noise-only
     transcripts. Those are ASR failures, not answers - KOKO should ask the
@@ -2039,6 +2221,38 @@ def _transcript_needs_repeat(text: str) -> bool:
         return True
     # Punctuation/symbols only is noise; a bare number is a real answer.
     return not any(c.isalnum() for c in stripped)
+
+
+def _english_question_in_math(text: str) -> bool:
+    """'How do you say X in English' asked inside a MATH lesson. Rule 12 of
+    the math prompt already demands a one-sentence answer and immediate
+    return to math, but the LLM periodically turns it into a mini English
+    lesson instead (production pattern: 'איך אומרים חתול באנגלית?' from
+    several kids). The deterministic system check fires right at the trigger."""
+    # any mention of 'באנגלית' inside a math lesson is this probe - math
+    # content itself never needs the word
+    return "באנגלית" in (text or "")
+
+
+def _difficulty_drop_signal(text: str) -> bool:
+    """The child says nothing is clear / asks for the simplest explanation.
+    Rule 17 of the math prompt already demands dropping the level entirely,
+    but the LLM periodically re-explains the same hard problem instead
+    (production: נויה got the same 3/4÷4 with broken ASCII art after saying
+    'nothing is clear'). A deterministic in-context system check fires right
+    after the trigger message, which the static rule cannot do."""
+    t = (text or "").strip()
+    if not t:
+        return False
+    patterns = [
+        "לא מבינה בכלל", "לא מבין בכלל", "דבר לא ברור", "שום דבר לא ברור",
+        "לא ברור בכלל", "הכי פשוט", "כמו לתינוק", "משהו לא ברור",
+    ]
+    if any(p in t for p in patterns):
+        return True
+    # bare 'לא מבינה'/'לא מבין'/'לא ברור' as the whole message is the same signal
+    stripped = re.sub(r"[\s.,!?;:'\"-]+", "", t)
+    return stripped in ("לאמבינה", "לאמבין", "לאברור", "אנילאמבינה", "אנילאמבין")
 
 
 def _pending_nudge(recent_history: List[Dict], conversation_history: List[Dict], child_name: str) -> Optional[str]:
@@ -2288,7 +2502,7 @@ class EnglishTutor(BaseAgent):
                 "- דבר/י כמעט רק בעברית. בכל תור שלח/י מילה אחת באנגלית בלבד, ומיד אחריה הסבר בעברית: מה המילה אומרת ואיך מבטאים אותה.\n"
                 "- יעד התרגול הוא מילה בודדת בלבד (ובכל היותר צמד של 2 מילים כמו 'red car'). אסור לבקש מהילד/ה לקרוא או לחזור על משפט באנגלית - ברמה זו הילד/ה מפיק/ה מילים, לא משפטים.\n"
                 "- כשהילד/ה מגה/ה מילה לא נכון - אל תחזור/י פשוט על המילה. עצר/י על האות הראשונה וחבר/י אותה לאות עברית מקבילה + מילה מוכרת: 'Black מתחיל ב-B - האות B זה בדיוק הצליל של ב' בעברית, כמו בלון! בואי נאמר: ב-ל-א-ק, Black!'. עוגן אות->צליל בעברית עובד הרבה טוב יותר מחזרה.\n"
-                "- התוכן לרמה זו: אותיות, צבעים, חיות, חפצים יומיומיים ומילים קונקרטיות פשוטות - לא משפטים, לא שאלות מורכבות ולא קריאת טקסט.\n"
+                "- התוכן לרמה זו: אותיות, חיות, חפצים יומיומיים ומילים קונקרטיות פשוטות - לא משפטים, לא שאלות מורכבות ולא קריאת טקסט.\n"
                 "- דוגמה לתור נכון: \"בואי נלמד מילה חדשה: Dog - זה כלב באנגלית! תנסי להגיד Dog?\"\n"
                 "- אסור לפתוח או לענות במשפט שלם באנגלית בלי הסבר בעברית - הילד/ה עוד לא מבין/ה משפטים באנגלית.\n"
                 "- המטרה: מילה אחת חדשה בכל פעם, עם הרבה שבח על ניסיון."
@@ -2341,8 +2555,8 @@ class EnglishTutor(BaseAgent):
 חובה מוחלטת - את/ה מוביל/ה שיעור מלא, לא מחכה לתלמיד/ה:
 - לשיעור יש מבנה שאת/ה מוביל/ה דרכו: חימום קצר -> לימוד פריטים חדשים -> תרגול מודרך -> בדיקה קצרה או משחק קטן -> סיכום וחגיגה. המעברים בין החלקים הם תמיד שלך.
 - אסור לסיים תור בבקשת רשות או בשאלה פתוחה על המשך: לא "אם את/ה רוצה נמשיך", לא "רוצה שנמשיך?", לא "תגיד/י אם בא לך עוד", לא "מה תרצה/י לעשות עכשיו?". אחרי אישור תשובה - עוברים מיד לצעד הבא: מילה חדשה, תרגיל חדש או שלב הבא במערך.
-- הצג/י את הפעילות הבאה ישירות ובאותה תגובה תן/י גם את המשימה הראשונה שלה: לא רק "עכשיו משחק קטן" אלא "עכשיו משחק קטן! אני חושבת על צבע השמש - red או blue?".
-- אסור לסיים תור בהכרזה בלבד על מה שעומד לקרות ("עכשיו נשחק", "בוא/י ננסה", "הנה שלב הבא") בלי המשימה עצמה - אם הכרזת על משחק, השאלה הראשונה של המשחק חייבת להיות כבר בתגובה. שם הסיום של כל תור הוא תמיד משימה, שאלה או בקשת חזרה ("תגיד/י red!") - דבר שהילד/ה עונה עליו.
+- הצג/י את הפעילות הבאה ישירות ובאותה תגובה תן/י גם את המשימה הראשונה שלה: לא רק "עכשיו משחק קטן" אלא "עכשיו משחק קטן! אני חושבת על חיה שאוהבת חלב - cat או dog?".
+- אסור לסיים תור בהכרזה בלבד על מה שעומד לקרות ("עכשיו נשחק", "בוא/י ננסה", "הנה שלב הבא") בלי המשימה עצמה - אם הכרזת על משחק, השאלה הראשונה של המשחק חייבת להיות כבר בתגובה. שם הסיום של כל תור הוא תמיד משימה, שאלה או בקשת חזרה ("תגיד/י dog!") - דבר שהילד/ה עונה עליו.
 - אם מוגדר מערך שיעור למעלה - הילד/ה לומד את התוכן של השיעור המסומן "השיעור הבא". כשהשיחה מתקדמת, לכס/י את כל נקודות השיעור לפני הסיכום.
 - כשכל נקודות התוכן של השיעור כוסו וסיימת את שלב הסיכום והחגיגה - החזר "lesson_finished": true באותה התגובה. true רק כשהשיעור הושלם במלואו, ורק כשיש מערך קורס מוגדר למעלה. באמצע שיעור או כשאין מערך - false.
 - אם התלמיד/ה שותק או מתקשה - קצר/י את המשימה, תן/י דוגמה, והמשך/י הלאה. אל תעצור ותחכה שהילד/ה יבקש להמשיך.
@@ -2422,6 +2636,12 @@ CRITICAL RULE: You are the sole judge of points. NEVER award points if the user 
         nudge = _pending_nudge(recent_history, conversation_history, child_name)
         if nudge is not None:
             return nudge, 0, None, None, 0, None
+        if conversation_history and conversation_history[-1].get("role") == "user"                 and _transcript_is_noise(str(conversation_history[-1].get("content") or "")):
+            # Foreign-script/meta/noise transcripts can never be real answers.
+            # Short-circuit deterministically instead of trusting the LLM to
+            # comply with the injection - it stochastically 'interpreted'
+            # Arabic noise as an answer even with the system-check (QA, 8.12).
+            return _REPEAT_REQUEST_REPLY, 0, None, None, 0, "listen"
         parent_directives = [d.message for d in await memory_manager.get_active_directives(child_name, self.SUBJECT, limit=3)]
         speech_assessment = _assess_english_speech(conversation_history)
         drill_attempts = 0
@@ -2469,6 +2689,16 @@ CRITICAL RULE: You are the sole judge of points. NEVER award points if the user 
                 "\n\nבדיקת מערכת: בשני התורים האחרונים כבר ניתנה מילת צבע לתרגול. "
                 "אסור להציע מילת צבע נוספת או משפט עם צבע בתור הזה - עבר/י מיד לנושא אחר "
                 "(חיה, חפץ, פעולה, משפחה, מספר) עם מילה חדשה. זוהי הוראה מחייבת, לא המלצה."
+            )
+        if not conversation_history:
+            # Fresh lesson opening: the drill-streak check can't fire without
+            # history, and the static no-colors-by-default rule sits too far
+            # from the generation point - the LLM stochastically opens with
+            # colors anyway (QA bot, 8.12: ליבי's opening was a colors lesson).
+            system_prompt += (
+                "\n\nבדיקת מערכת: זהו תור הפתיחה של השיעור. זוהי הוראה מחייבת: אסור שהנושא "
+                "הראשון יהיה צבעים - הילד/ה כבר מכיר/ה אותם ואין בהם ערך לימודי. פתח/י בחיה, "
+                "חפץ, פעולה, משפחה או מספר. אסור להזכיר שם של צבע בהודעת הפתיחה בכלל."
             )
 
         # Demonstrated level beats planned level: at the beginner tiers a
@@ -2522,6 +2752,9 @@ CRITICAL RULE: You are the sole judge of points. NEVER award points if the user 
                 reply_text,
             )
 
+        reply_text = _fix_gendered_address(
+            reply_text, get_gender((user_profile or {}).get("name") or "")
+        )
         return reply_text, points_earned, skill_id, answer_correct, hints_used, gesture
 
     def extract_profile_info(self, messages: List[Dict]) -> Dict:
