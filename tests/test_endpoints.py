@@ -211,7 +211,7 @@ class TestTranscribe:
     async def test_transcribe_with_mocked_whisper(self, client, mock_openai):
         response = await client.post(
             "/api/tutor/transcribe",
-            files={"file": ("test.mp3", b"fake-audio-bytes", "audio/mpeg")},
+            files={"file": ("test.mp3", b"fake-audio" * 200, "audio/mpeg")},
             headers={"x-app-pin": APP_PIN},
         )
         assert response.status_code == 200
@@ -229,7 +229,7 @@ class TestTranscribe:
         # prompt itself became the child's message).
         response = await client.post(
             "/api/tutor/transcribe",
-            files={"file": ("test.mp3", b"fake-audio-bytes", "audio/mpeg")},
+            files={"file": ("test.mp3", b"fake-audio" * 200, "audio/mpeg")},
             data={"subject": "english"},
             headers={"x-app-pin": APP_PIN},
         )
@@ -250,7 +250,7 @@ class TestTranscribe:
         )
         response = await client.post(
             "/api/tutor/transcribe",
-            files={"file": ("test.mp3", b"fake-audio-bytes", "audio/mpeg")},
+            files={"file": ("test.mp3", b"fake-audio" * 200, "audio/mpeg")},
             data={"subject": "math"},
             headers={"x-app-pin": APP_PIN},
         )
@@ -268,7 +268,7 @@ class TestTranscribe:
         )
         response = await client.post(
             "/api/tutor/transcribe",
-            files={"file": ("test.webm", b"fake-audio-bytes", "audio/webm")},
+            files={"file": ("test.webm", b"fake-audio" * 200, "audio/webm")},
             headers={"x-app-pin": APP_PIN},
         )
         assert response.status_code == 200
@@ -285,12 +285,25 @@ class TestTranscribe:
         )
         response = await client.post(
             "/api/tutor/transcribe",
-            files={"file": ("test.webm", b"fake-audio-bytes", "audio/webm")},
+            files={"file": ("test.webm", b"fake-audio" * 200, "audio/webm")},
             headers={"x-app-pin": APP_PIN},
         )
         assert response.status_code == 200
         assert response.json()["text"] == "שמונה"
         assert mock_openai.audio.transcriptions.create.await_count == 2
+
+    async def test_transcribe_skips_tiny_clip_without_api_call(self, client, mock_openai):
+        # A quick tap-and-release produces a header-only webm (~110-960B)
+        # with no audio data - OpenAI rejects it with a traceback. Skip the
+        # API call entirely for sub-1KB clips.
+        response = await client.post(
+            "/api/tutor/transcribe",
+            files={"file": ("test.webm", b"header-only", "audio/webm")},
+            headers={"x-app-pin": APP_PIN},
+        )
+        assert response.status_code == 200
+        assert response.json()["text"] == ""
+        assert mock_openai.audio.transcriptions.create.await_count == 0
 
     async def test_transcribe_discards_foreign_script_gibberish(self, client, mock_openai):
         # The guard's original purpose still stands: a transcript that is
@@ -300,7 +313,7 @@ class TestTranscribe:
         )
         response = await client.post(
             "/api/tutor/transcribe",
-            files={"file": ("test.webm", b"fake-audio-bytes", "audio/webm")},
+            files={"file": ("test.webm", b"fake-audio" * 200, "audio/webm")},
             headers={"x-app-pin": APP_PIN},
         )
         assert response.status_code == 200

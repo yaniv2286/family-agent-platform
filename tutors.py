@@ -912,6 +912,13 @@ async def transcribe_audio(audio_bytes: bytes, filename: str = "recording.mp3", 
         logger.warning("OpenAI API key not configured for transcription")
         raise RuntimeError("OPENAI_API_KEY is not configured.")
 
+    # A sub-1KB webm/mp4 holds only container headers - no audio data.
+    # Quick tap-and-release produces these; skipping the API call avoids a
+    # paid request plus an OpenAI error traceback for guaranteed-empty audio.
+    if len(audio_bytes) < 1024:
+        logger.warning("audio clip too small ({} bytes), skipping transcription", len(audio_bytes))
+        return ""
+
     audio_file = io.BytesIO(audio_bytes)
     audio_file.name = filename
 
