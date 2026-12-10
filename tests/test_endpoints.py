@@ -1,4 +1,5 @@
 import uuid
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
@@ -255,6 +256,56 @@ class TestTranscribe:
         )
         assert response.status_code == 200
         assert response.json()["text"] == ""
+
+    async def test_transcribe_accepts_language_objects(self, client, mock_openai):
+        # Regression: gpt-transcribe returns .languages as objects with a
+        # .code attribute (TranscriptionLanguage(code='he')), NOT strings.
+        # str() on those yields "transcriptionlanguage(code='he')" which
+        # never matched the allowed set - every transcribed clip was
+        # discarded in production (Lavi's whole session, 2026-12-10).
+        mock_openai.audio.transcriptions.create.return_value = MagicMock(
+            text="שמונה", languages=[SimpleNamespace(code="he")]
+        )
+        response = await client.post(
+            "/api/tutor/transcribe",
+            files={"file": ("test.webm", b"fake-audio-bytes", "audio/webm")},
+            headers={"x-app-pin": APP_PIN},
+        )
+        assert response.status_code == 200
+        assert response.json()["text"] == "שמונה"
+        assert mock_openai.audio.transcriptions.create.await_count == 1
+
+    async def test_transcribe_keeps_hebrew_text_on_wrong_label(self, client, mock_openai):
+        # The detected-language label is unreliable on ~1s child clips
+        # (clean "שמונה" was labeled 'ar' in live testing). After a
+        # still-wrong retry, a transcript already in Hebrew/Latin script is
+        # real speech - keep it. Only foreign-script output is gibberish.
+        mock_openai.audio.transcriptions.create.return_value = MagicMock(
+            text="שמונה", languages=[SimpleNamespace(code="ar")]
+        )
+        response = await client.post(
+            "/api/tutor/transcribe",
+            files={"file": ("test.webm", b"fake-audio-bytes", "audio/webm")},
+            headers={"x-app-pin": APP_PIN},
+        )
+        assert response.status_code == 200
+        assert response.json()["text"] == "שמונה"
+        assert mock_openai.audio.transcriptions.create.await_count == 2
+
+    async def test_transcribe_discards_foreign_script_gibberish(self, client, mock_openai):
+        # The guard's original purpose still stands: a transcript that is
+        # itself in a foreign script is gibberish and gets dropped.
+        mock_openai.audio.transcriptions.create.return_value = MagicMock(
+            text="مرحبا بالعالم", languages=[SimpleNamespace(code="ar")]
+        )
+        response = await client.post(
+            "/api/tutor/transcribe",
+            files={"file": ("test.webm", b"fake-audio-bytes", "audio/webm")},
+            headers={"x-app-pin": APP_PIN},
+        )
+        assert response.status_code == 200
+        assert response.json()["text"] == ""
+        assert mock_openai.audio.transcriptions.create.await_count == 2
 
 
 class TestFuzzing:

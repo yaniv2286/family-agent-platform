@@ -939,11 +939,20 @@ async def transcribe_audio(audio_bytes: bytes, filename: str = "recording.mp3", 
         )
 
     def _detected_langs(resp):
-        # gpt-transcribe returns .languages (list); whisper-1 verbose_json
-        # returns .language (str); mocks may return neither.
+        # gpt-transcribe returns .languages - a list of TranscriptionLanguage
+        # objects whose .code carries the ISO code. str() on the object yields
+        # "TranscriptionLanguage(code='he')", which never matches the allowed
+        # set and was discarding EVERY transcribed clip in production.
+        # whisper-1 verbose_json returns .language (str); mocks may return
+        # neither.
         langs = getattr(resp, "languages", None)
         if isinstance(langs, (list, tuple)):
-            return [str(l).lower() for l in langs]
+            out = []
+            for l in langs:
+                code = getattr(l, "code", l)
+                if isinstance(code, str):
+                    out.append(code.lower())
+            return out
         lang = getattr(resp, "language", None)
         return [lang.lower()] if isinstance(lang, str) else []
 
@@ -958,7 +967,7 @@ async def transcribe_audio(audio_bytes: bytes, filename: str = "recording.mp3", 
     model, fmt = "gpt-transcribe", "json"
     try:
         start = time.perf_counter()
-        logger.info("OpenAI transcription started", model=model, language="auto")
+        logger.info("OpenAI transcription started model={} bytes={}", model, len(audio_bytes))
         try:
             response = await _call(model, audio_file, prompt, fmt)
         except BadRequestError as e:
@@ -972,7 +981,7 @@ async def transcribe_audio(audio_bytes: bytes, filename: str = "recording.mp3", 
             response = await _call(model, audio_file, prompt, fmt)
         langs = _detected_langs(response)
         if langs and not set(langs) & ALLOWED_LANGS:
-            logger.warning("transcription detected unexpected language, retrying", detected=langs)
+            logger.warning("transcription unexpected language detected={}, retrying", ",".join(langs))
             retry_file = io.BytesIO(audio_bytes)
             retry_file.name = filename
             response = await _call(
@@ -984,8 +993,24 @@ async def transcribe_audio(audio_bytes: bytes, filename: str = "recording.mp3", 
             )
             langs = _detected_langs(response)
             if langs and not set(langs) & ALLOWED_LANGS:
-                logger.warning("transcription still wrong language, discarding", detected=langs)
-                return ""
+                retry_text = (response.text or "").strip()
+                if re.search(r"[A-Za-z\u0590-\u05FF]", retry_text):
+                    # The language LABEL is unreliable on ~1-second child
+                    # clips (clean "שמונה" was labeled 'ar' in testing), but
+                    # the transcript itself is what the tutor reads. Keep it
+                    # when it's already in Hebrew/Latin script - only
+                    # foreign-script output is the gibberish this guard
+                    # exists to drop.
+                    logger.warning(
+                        "wrong-language label but he/en script, keeping detected={} text={!r}",
+                        ",".join(langs), retry_text[:80],
+                    )
+                else:
+                    logger.warning(
+                        "transcription still wrong language, discarding detected={} text={!r}",
+                        ",".join(langs), retry_text[:80],
+                    )
+                    return ""
         latency = time.perf_counter() - start
         text = response.text.strip()
 
@@ -1020,11 +1045,8 @@ async def transcribe_audio(audio_bytes: bytes, filename: str = "recording.mp3", 
             return ""
 
         logger.info(
-            "OpenAI transcription finished",
-            model=model,
-            latency_seconds=round(latency, 4),
-            detected_languages=langs,
-            transcript=text[:200],
+            "OpenAI transcription finished model={} latency={:.2f}s detected={} text={!r}",
+            model, latency, ",".join(langs), text[:120],
         )
         return text
     except Exception:
