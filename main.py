@@ -104,6 +104,7 @@ from lesson_engine import (
     grade as grade_slide,
 )
 from english_progress import record_lesson_completion
+from adaptive_learning import adaptive_chat, learning_report
 
 
 # Pydantic models for response
@@ -124,6 +125,9 @@ class ChatRequest(BaseModel):
     messages: List[Dict[str, str]]
     idempotency_key: Optional[str] = None
     focus_skill_id: Optional[str] = None
+    adaptive_learning: bool = False
+    learning_task_id: Optional[str] = Field(default=None, max_length=64)
+    input_mode: str = Field(default="text", pattern="^(text|voice|solver)$")
 
 
 class ChatResponse(BaseModel):
@@ -134,6 +138,11 @@ class ChatResponse(BaseModel):
     answer_correct: Optional[bool] = None
     hints_used: int = 0
     gesture: Optional[str] = None
+    learning_task_id: Optional[str] = None
+    evidence_recorded: bool = False
+    learning_managed: bool = False
+    learning_stage: Optional[str] = None
+    assessment: Optional[Dict] = None
 
 
 class EnglishChatRequest(BaseModel):
@@ -141,6 +150,9 @@ class EnglishChatRequest(BaseModel):
     messages: List[Dict[str, str]]
     idempotency_key: Optional[str] = None
     focus_skill_id: Optional[str] = None
+    adaptive_learning: bool = False
+    learning_task_id: Optional[str] = Field(default=None, max_length=64)
+    input_mode: str = Field(default="text", pattern="^(text|voice|solver)$")
 
 
 class SpeakRequest(BaseModel):
@@ -447,6 +459,7 @@ async def dashboard_stats(db: AsyncSession = Depends(get_db)):
                 subjects_data[subject] = {
                     "profile_summary": profile.profile_summary if profile else None,
                     "updated_at": profile.updated_at if profile else None,
+                    "verified_learning": await learning_report(child_name, subject, history_db),
                     "recent_messages": [
                         {"role": m.role, "content": m.content, "timestamp": m.timestamp}
                         for m in recent_messages
@@ -479,6 +492,10 @@ async def tutor_chat(request: ChatRequest, background_tasks: BackgroundTasks):
     user_profile = await tutor.get_user_profile(request.user_id)
     if not user_profile:
         return ChatResponse(reply="מצטער, לא מצאתי את הפרופיל שלך. אנא נסה שוב.")
+    if request.adaptive_learning:
+        _curriculum(request.subject)
+        if not await list_study_materials(user_profile["name"], request.subject):
+            return ChatResponse(**await adaptive_chat(request, request.subject, user_profile, tutor))
     if request.focus_skill_id:
         curriculum = _curriculum(request.subject)
         if request.focus_skill_id in {skill["skill_id"] for skill in curriculum}:
@@ -548,6 +565,8 @@ async def tutor_english(request: EnglishChatRequest, background_tasks: Backgroun
     user_profile = await english_tutor.get_user_profile(request.user_id)
     if not user_profile:
         return ChatResponse(reply="מצטער, לא מצאתי את הפרופיל שלך. אנא נסה שוב.")
+    if request.adaptive_learning and not await list_study_materials(user_profile["name"], "english"):
+        return ChatResponse(**await adaptive_chat(request, "english", user_profile, english_tutor))
     if request.focus_skill_id:
         curriculum = _curriculum("english")
         if request.focus_skill_id in {skill["skill_id"] for skill in curriculum}:
@@ -623,24 +642,44 @@ async def upload_study_material(
         raise HTTPException(422, "subject must be math or english")
     filename = file.filename or "material"
     if not sm.supported_extension(filename):
-        raise HTTPException(422, "סוג קובץ לא נתמך - אפשר PDF, PowerPoint, Word או טקסט")
+        raise HTTPException(422, "סוג קובץ לא נתמך - אפשר PDF, PowerPoint, Word, תמונה, שמע או טקסט")
     data = await file.read()
     if len(data) > sm.MAX_UPLOAD_BYTES:
         raise HTTPException(422, "הקובץ גדול מדי - עד 10MB")
     try:
         text = sm.clean_text(sm.extract_text(filename, data))
     except ValueError as exc:
-        raise HTTPException(422, str(exc))
-    if len(text) < 20:
-        raise HTTPException(422, "לא נמצא טקסט בקובץ - אולי זה קובץ סרוק? כרגע אפשר רק קבצים עם טקסט")
+        # A PDF the text-parser can't open may still render as images -
+        # give the vision OCR a chance before failing the upload.
+        if not filename.lower().endswith(".pdf"):
+            raise HTTPException(422, str(exc))
+        text = ""
+    if len(text) < sm.MIN_MEANINGFUL_CHARS:
+        # Scanned pages, pictures of a worksheet, audio clips - the LLM
+        # decodes them (vision OCR / transcription) so the child can still
+        # learn from the material.
+        try:
+            text = sm.clean_text(await sm.extract_with_llm(filename, data, subject))
+        except ValueError as exc:
+            raise HTTPException(422, str(exc))
+    if len(text) < sm.MIN_MEANINGFUL_CHARS:
+        raise HTTPException(422, "לא הצלחתי לפענח את הקובץ - נסו קובץ ברור יותר או פורמט אחר")
     guide = sm.clamp_guide(await sm.condense_to_study_guide(text, filename, subject))
+    # Same filename re-uploaded -> the existing material is replaced, so Koko
+    # keeps exactly one guide per file and never teaches a stale duplicate.
+    replaced = any(r["filename"] == filename
+                   for r in await list_study_materials(child_name, subject))
     material_id = await add_study_material(
         child_name=child_name, subject=subject, filename=filename,
         content=guide, original_chars=len(text))
     logger.info("Study material uploaded", child_name=child_name, subject=subject,
-                filename=filename, chars=len(text), guide_chars=len(guide))
+                filename=filename, chars=len(text), guide_chars=len(guide),
+                replaced=replaced)
+    message = (f"עדכנתי את {filename} - יש לי את הגרסה החדשה, נמשיך ללמוד ממנה"
+               if replaced else
+               f"קיבלתי את {filename}! עכשיו אפשר ללמוד אותו יחד")
     return {"id": material_id, "filename": filename,
-            "message": f"קיבלתי את {filename}! עכשיו אפשר ללמוד אותו יחד"}
+            "replaced": replaced, "message": message}
 
 
 @app.get("/api/tutor/materials")
@@ -1085,6 +1124,8 @@ async def tutor_progress(user_id: int, db: AsyncSession = Depends(get_db)):
             "mastered_skills": sum(1 for skill in skills if skill["status"] == "mastered"),
             "average_mastery": round(sum(skill["mastery"] for skill in practiced) / len(practiced), 3) if practiced else 0.0,
             "total_attempts": sum(skill["attempts"] for skill in skills),
+            "legacy_unverified": True,
+            "verified_learning": await learning_report(user.name, subject),
         }
     return {"child_id": user.id, "child_name": user.name, "subjects": subjects}
 

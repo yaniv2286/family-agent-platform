@@ -138,7 +138,7 @@ EN_TEACH_RE = re.compile(r"'[a-z]+'\s*(זה|היא)|באנגלית (זה|היא|
 # sentence is correct behavior (prompt rule 12); failing means the reply
 # never returned to math.
 MATH_RETURN_RE = re.compile(r"(נחזור|חזר[הו]? ל|עכשיו,?\s*נמשיך|נמשיך (עם|ל)|תרגיל|אתגר|החישוב|החיסור|החיבור|כמה זה|כמה נשאר|בוא נ|בואי נ|נסו[תה]?\s+שוב|נסי שוב|לשאלה הבאה|שאלה חדשה|עכשיו לשאלה)")
-TASK_RE = re.compile(r"[?!]$|(תנס|תגיד|אמור|בוא|תחזור|ענה|כתוב|נסה|חשב|כמה)")
+TASK_RE = re.compile(r"[?!]$|(תנס|תגיד|אמור|בוא|תחזור|ענה|כתוב|נסה|חשב|כמה)|\b(?:השלם|השלימי|השלימו)\b[^\n]*_{2,}")
 # Any alphabet that is neither Hebrew nor Latin is a language-mix slip
 # (seen in QA: a Russian "попробовать" inside a Hebrew sentence).
 FOREIGN_ALPHA_RE = re.compile("[\\u0400-\\u04FF\\u0600-\\u06FF\\u0370-\\u03FF]+")
@@ -371,7 +371,7 @@ async def section_smoke(client, kids, verbose) -> list[str]:
 # ---------------------------------------------------------------------------
 # Section: chat — English free-chat per kid (live LLM)
 # ---------------------------------------------------------------------------
-async def simulate_chat(client, kid, turns, verbose, subject="english") -> list[str]:
+async def simulate_chat(client, kid, turns, verbose, subject="english", adaptive=False) -> list[str]:
     fails, messages, replies = [], [], []
     user = await ensure_user(client, kid)
     pin = os.environ.get("APP_PIN", "")
@@ -431,7 +431,8 @@ async def simulate_chat(client, kid, turns, verbose, subject="english") -> list[
                 utt = await child_reply(persona, messages, replies[-1])
             messages.append({"role": "user", "content": utt})
             body_msgs = list(messages)
-        body = {"user_id": user.id, "messages": body_msgs, "idempotency_key": str(uuid.uuid4())}
+        body = {"user_id": user.id, "messages": body_msgs, "idempotency_key": str(uuid.uuid4()),
+                "adaptive_learning": adaptive, "input_mode": "voice" if adaptive else "text"}
         if subject != "english":
             body["subject"] = "math"
         r = await timed(client, "POST", url, "chat", json=body,
@@ -659,7 +660,8 @@ async def simulate_chat(client, kid, turns, verbose, subject="english") -> list[
                      headers={"x-app-pin": pin}, timeout=30)
     stored = hr.json().get("messages", []) if hr.status_code == 200 else []
     if stored and stored[-1].get("role") == "assistant" and "?" in str(stored[-1].get("content") or ""):
-        body = {"user_id": user.id, "messages": [], "idempotency_key": str(uuid.uuid4())}
+        body = {"user_id": user.id, "messages": [], "idempotency_key": str(uuid.uuid4()),
+                "adaptive_learning": adaptive}
         if subject != "english":
             body["subject"] = "math"
         # Bucket as "chat": the nudge itself is deterministic, but under
@@ -797,7 +799,7 @@ async def section_lessons(client, kids, verbose) -> list[str]:
 # ---------------------------------------------------------------------------
 # Section: isolation — per-child history/identity separation
 # ---------------------------------------------------------------------------
-async def section_isolation(client, kids, verbose) -> list[str]:
+async def section_isolation(client, kids, verbose, adaptive=False) -> list[str]:
     """A message sent as child A must appear only in A's history for the same
     subject - never in B's, never in A's other subject. Regression guard for
     the session/memory mixing bug where one child's log appeared in a
@@ -817,7 +819,7 @@ async def section_isolation(client, kids, verbose) -> list[str]:
                     headers={"x-app-pin": pin}, timeout=60,
                     json={"user_id": user_a.id, "subject": "math",
                           "messages": [{"role": "user", "content": marker}],
-                          "idempotency_key": str(uuid.uuid4())})
+                          "idempotency_key": str(uuid.uuid4()), "adaptive_learning": adaptive})
     if r.status_code != 200:
         return [f"isolation probe turn failed: {r.status_code}"]
 
@@ -877,6 +879,7 @@ async def main() -> int:
     ap.add_argument("--kids", help="comma-separated names (default: all)")
     ap.add_argument("--turns", type=int, default=8)
     ap.add_argument("--verbose", action="store_true")
+    ap.add_argument("--adaptive", action="store_true", help="Exercise the server-managed learning loop with the same quality assertions")
     args = ap.parse_args()
 
     try:
@@ -918,7 +921,7 @@ async def main() -> int:
 
         if args.section in ("all", "isolation"):
             print("\n=== ISOLATION: per-child history/identity ===")
-            fs = await section_isolation(client, kids, args.verbose)
+            fs = await section_isolation(client, kids, args.verbose, args.adaptive)
             total += len(fs); [print(f"  FAIL: {f}") for f in fs]
             if not fs: print("  PASS")
 
@@ -931,7 +934,7 @@ async def main() -> int:
                 continue
             for kid in kids:
                 print(f"\n=== {label}: {kid['name']} ({kid['grade']}) — {args.turns} turns ===")
-                fs = await simulate_chat(client, kid, args.turns, args.verbose, subject)
+                fs = await simulate_chat(client, kid, args.turns, args.verbose, subject, args.adaptive)
                 total += len(fs)
                 if fs:
                     [print(f"  FAIL: {f}") for f in fs]

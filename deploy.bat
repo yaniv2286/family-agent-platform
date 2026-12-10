@@ -3,6 +3,7 @@
 :: VolatilityHunter is disabled for remote deployment by default (run locally).
 :: Set DEPLOY_VOLATILITYHUNTER=1 to also deploy it to the VPS.
 if not defined DEPLOY_VOLATILITYHUNTER set "DEPLOY_VOLATILITYHUNTER=0"
+if not defined DEPLOY_NEURALTRADER set "DEPLOY_NEURALTRADER=1"
 
 :: Family Agent Platform — Unified Deploy Script
 :: ==============================================
@@ -124,6 +125,11 @@ if %ERRORLEVEL% NEQ 0 (
 :: did not, the entire NeuralTrader section (checks, packaging, upload, remote
 :: rebuild) is skipped - it is the slowest part of a no-op deploy.
 :: ---------------------------------------------------------------------------
+if "%DEPLOY_NEURALTRADER%"=="0" (
+    set "NEURAL_CHANGED=0"
+    echo [INFO] NeuralTrader deployment explicitly disabled.
+    goto :after_neural
+)
 python "%PROJECT%scripts\hash_tree.py" "%NEURAL_REPO%" ".git" "data" "logs" "reports" "__pycache__" ".pytest_cache" "venv" ".venv" > "%TEMP%\nt-local-hash.txt"
 set /p NEURAL_HASH=<"%TEMP%\nt-local-hash.txt"
 ssh %SSH_OPTS% %SERVER% "cat /root/neuraltrader/.deploy_hash 2>nul" > "%TEMP%\nt-remote-hash.txt"

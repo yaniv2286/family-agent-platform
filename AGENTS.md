@@ -52,6 +52,14 @@ After completing and verifying any code change, deployment is part of the defini
 
 Do not report the development task as fully complete until deployment succeeds and the production services are healthy. If deployment fails, report the exact blocker and keep the task open. Never deploy when tests fail.
 
+For a Koko-only deployment, set `DEPLOY_NEURALTRADER=0` and
+`DEPLOY_VOLATILITYHUNTER=0` in the deploy process environment before invoking
+`deploy.bat`. This keeps all Koko gates enabled but skips trading-agent
+hashing, packaging and restarts. With the NeuralTrader flag unset, the
+existing unified, hash-based deployment behavior remains unchanged.
+`tests/test_deploy.py` exercises the Windows batch entrypoint with sandboxed
+command stubs and verifies the Koko gates and target selection.
+
 ## Built-In Agents and Remote Agent Configuration
 
 The following agents are built into the Koko backend and run in-process:
@@ -226,6 +234,11 @@ drops the default privileges and every test fails with permission denied.
 Code that commits or rolls back and then keeps querying must call
 `nutrition_db.bind_rls_actor(db, user_id)` again.
 
+Meal QA persona P11 injects a delayed eating request to catch timing races.
+Wait for the eating-event POST response and the exact eaten-card button
+state, not a fixed sleep after clicking. The check still requires HTTP 200,
+only the undo-report action, and the eaten status text.
+
 Default mode uses a fresh temporary nutrition SQLite DB in-process;
 `--section llm` / `--live` makes real LLM calls. Run before every deploy
 alongside the mock suite and `simulate_children.py`. Non-zero exit = do not
@@ -263,6 +276,23 @@ system prompt on the exact trigger turn. Same pattern as
 
 Tests: `tests/test_study_materials.py` (extraction, condensation fallback,
 CRUD, endpoints, injection, retry-on-broken-completion).
+
+PDF font regression: `pypdf==6.6.0` can silently return empty text from
+readable PDF pages when a font descriptor lacks `/FontBBox`, including
+text inside Form XObjects. Version 6.6.1 contains the upstream fix; do not
+restore the broken pin. The study-material tests generate a minimal PDF
+with that structure and exercise both extraction and the upload endpoint,
+without committing private school documents.
+
+LLM decoding layer (`extract_with_llm`): when deterministic extraction
+yields under `MIN_MEANINGFUL_CHARS`, the upload is decoded once by the LLM
+- audio clips (mp3/m4a/wav/ogg/webm/mp4) go through the existing
+`tutors.transcribe_audio` pipeline, and images / scanned PDFs / image-only
+pptx/docx go through vision OCR (`_vision_ocr`, `BaseAgent._call_llm` with
+image_url parts; PDFs rendered to PNGs via pypdfium2, capped at
+`MAX_OCR_PAGES`, batched `OCR_IMAGES_PER_CALL` per request). A PDF the
+text-parser cannot even open still gets an OCR attempt before the 422.
+Tests mock `_vision_ocr`/`transcribe_audio` - never hit the real API.
 
 ## Land Acquisitions agent
 
@@ -389,3 +419,41 @@ Validation (2026-12-08): 518/518 mock tests PASS; children QA bot ALL PASS
 Known noise, not a defect: update_tutor_memory sometimes logs "Discarding
 invalid profile summary" - the validator correctly rejects meta-responses
 from the new model and keeps the old summary.
+
+## Server-managed adaptive tutoring
+
+`adaptive_learning.py` handles chat requests with `adaptive_learning=true` (the
+kids UI sends this flag). Legacy API requests and uploaded-study-material
+sessions retain their existing path. The `tutor_learning_tasks`,
+`tutor_learning_evidence`, and `tutor_learning_turns` tables are additive;
+never backfill them from historical points, LLM summaries, or client-reported
+mastery. Only issued server tasks with deterministically checked answers
+contribute evidence. Task ownership, revision checks, and request keys prevent
+cross-child grading and duplicate evidence. Raw answers stay in `chat_history`;
+evidence links to the answer message rather than copying it into analytics.
+
+Internal difficulty steps are task-family levels, NOT school grades or CEFR.
+Hints, worked-answer repetition, and the visual solver are assisted evidence;
+voice transcripts do not establish spelling or acoustic pronunciation quality.
+Legacy games/slide progress remains separate from this verified chat ledger.
+
+Regression tests: `python -m pytest tests/test_adaptive_learning.py -v`.
+The existing live QA bot accepts `--adaptive` to exercise the new chat path
+with the same assertions and scratch-DB isolation. Before rollout, run both
+`python scripts/simulate_children.py` and
+`python scripts/simulate_children.py --adaptive` after explicit approval for
+live LLM calls, alongside the existing deployment gates. Neither live run is
+replaced by the mocked adaptive tests.
+
+Adaptive guardrails verified by live QA: reopening an unanswered task is a
+short deterministic nudge with the same task ID, never another LLM greeting.
+`_difficulty_drop_signal` switches math to a fresh, supported level-1 task
+and a verified worked example without asking the model to redraw a hard grid.
+Pre-A (or kindergarten without placement) stays in single-word vocabulary
+until independent evidence supports internal vocabulary step 3; coaching
+sentences are rejected during that stage. These are challenge thresholds,
+not automatic course promotion. Fill-in-the-blank imperatives count as tasks
+only with an actual blank; praise alone still fails the task-presence check.
+The Windows WebKit voice regression supplies a scoped MediaSource mock where
+native MSE is absent, so its injected stream failure actually exercises retry;
+production browsers without MSE keep the normal blob playback fallback.

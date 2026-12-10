@@ -29,7 +29,7 @@ def test_extract_md():
 
 def test_unsupported_extension_raises():
     with pytest.raises(ValueError):
-        sm.extract_text("photo.png", b"\x89PNG")
+        sm.extract_text("photo.exe", b"MZ")
 
 
 def test_supported_extension():
@@ -48,6 +48,181 @@ def test_extract_pdf():
     # blank page extracts to empty text but must not raise
     out = sm.extract_text("blank.pdf", buf.getvalue())
     assert isinstance(out, str)
+
+
+def _blank_pdf_bytes():
+    from pypdf import PdfWriter
+    writer = PdfWriter()
+    writer.add_blank_page(width=72, height=72)
+    buf = io.BytesIO()
+    writer.write(buf)
+    return buf.getvalue()
+
+
+def test_extract_image_and_audio_return_empty_for_llm_path():
+    assert sm.extract_text("scan.png", b"\x89PNG") == ""
+    assert sm.extract_text("clip.mp3", b"ID3") == ""
+    assert sm.supported_extension("scan.png")
+    assert sm.supported_extension("voice.webm")
+    assert sm.supported_extension("lesson.m4a")
+
+
+@pytest.mark.asyncio
+async def test_llm_decodes_audio_via_transcription(monkeypatch):
+    async def fake_transcribe(data, filename, subject):
+        assert data == b"audio-bytes" and subject == "english"
+        return "cat חתול, dog כלב"
+
+    import tutors
+    monkeypatch.setattr(tutors, "transcribe_audio", fake_transcribe)
+    text = await sm.extract_with_llm("vocab.mp3", b"audio-bytes", "english")
+    assert "cat" in text
+
+
+@pytest.mark.asyncio
+async def test_llm_decodes_image_via_vision_ocr(monkeypatch):
+    captured = {}
+
+    async def fake_ocr(images, mime):
+        captured["n"], captured["mime"] = len(images), mime
+        return "חיבור עם פריטה: 42 - 17"
+
+    monkeypatch.setattr(sm, "_vision_ocr", fake_ocr)
+    text = await sm.extract_with_llm("worksheet.jpg", b"jpeg-bytes", "math")
+    assert text.startswith("חיבור")
+    assert captured == {"n": 1, "mime": "image/jpeg"}
+
+
+@pytest.mark.asyncio
+async def test_llm_decodes_scanned_pdf_pages(monkeypatch):
+    async def fake_ocr(images, mime):
+        return "\n\n".join(f"page {i}" for i in range(len(images)))
+
+    monkeypatch.setattr(sm, "_vision_ocr", fake_ocr)
+    monkeypatch.setattr(sm, "_render_pdf_pages", lambda data: [b"png1", b"png2"])
+    text = await sm.extract_with_llm("scanned.pdf", b"pdf", "math")
+    assert text == "page 0\n\npage 1"
+
+
+@pytest.mark.asyncio
+async def test_llm_decodes_pptx_embedded_images(monkeypatch):
+    async def fake_ocr(images, mime):
+        return "slide text"
+
+    monkeypatch.setattr(sm, "_vision_ocr", fake_ocr)
+    monkeypatch.setattr(sm, "_embedded_images", lambda f, d: [b"img1", b"img2"])
+    text = await sm.extract_with_llm("deck.pptx", b"pptx", "english")
+    assert text == "slide text"
+
+
+@pytest.mark.asyncio
+async def test_llm_failure_raises_user_facing_error(monkeypatch):
+    async def boom(images, mime):
+        raise RuntimeError("vision down")
+
+    monkeypatch.setattr(sm, "_vision_ocr", boom)
+    with pytest.raises(ValueError, match="לפענח"):
+        await sm.extract_with_llm("scan.png", b"png", "math")
+
+
+def test_render_pdf_pages_produces_pngs():
+    pngs = sm._render_pdf_pages(_blank_pdf_bytes())
+    assert len(pngs) == 1
+    assert pngs[0].startswith(b"\x89PNG")
+
+
+@pytest.mark.asyncio
+async def test_vision_ocr_batches_images_and_joins_pages(monkeypatch):
+    from tutors import BaseAgent
+    calls = []
+
+    async def fake_call(self, system, messages, **kw):
+        content = messages[0]["content"]
+        n_images = sum(1 for part in content if part["type"] == "image_url")
+        calls.append(n_images)
+        assert all(
+            part["image_url"]["url"].startswith("data:image/png;base64,")
+            for part in content if part["type"] == "image_url"
+        )
+        return f"text-{n_images}"
+
+    monkeypatch.setattr(BaseAgent, "_call_llm", fake_call)
+    text = await sm._vision_ocr([b"i"] * 9)
+    assert calls == [4, 4, 1]
+    assert text == "text-4\n\ntext-4\n\ntext-1"
+
+
+@pytest.mark.asyncio
+async def test_vision_ocr_empty_images_short_circuits(monkeypatch):
+    from tutors import BaseAgent
+
+    async def fake_call(self, *a, **kw):
+        raise AssertionError("LLM must not be called with no images")
+
+    monkeypatch.setattr(BaseAgent, "_call_llm", fake_call)
+    assert await sm._vision_ocr([]) == ""
+
+
+@pytest.fixture
+def pdf_with_missing_font_bbox():
+    from pypdf import PdfWriter
+    from pypdf.generic import ArrayObject, DecodedStreamObject, DictionaryObject, NameObject, NumberObject
+
+    writer = PdfWriter()
+    page = writer.add_blank_page(width=300, height=200)
+    descriptor = DictionaryObject({
+        NameObject("/Type"): NameObject("/FontDescriptor"),
+        NameObject("/FontName"): NameObject("/MissingBBoxTestFont"),
+        NameObject("/Flags"): NumberObject(4),
+    })
+    font = DictionaryObject({
+        NameObject("/Type"): NameObject("/Font"),
+        NameObject("/Subtype"): NameObject("/TrueType"),
+        NameObject("/BaseFont"): NameObject("/MissingBBoxTestFont"),
+        NameObject("/Encoding"): NameObject("/WinAnsiEncoding"),
+        NameObject("/FontDescriptor"): writer._add_object(descriptor),
+    })
+    form = DecodedStreamObject()
+    form.set_data(b"BT /F1 12 Tf 20 40 Td (Practice addition: 8 + 7 = 15. Then try 9 + 6.) Tj ET")
+    form.update({
+        NameObject("/Type"): NameObject("/XObject"),
+        NameObject("/Subtype"): NameObject("/Form"),
+        NameObject("/BBox"): ArrayObject([NumberObject(n) for n in [0, 0, 300, 200]]),
+        NameObject("/Resources"): DictionaryObject({
+            NameObject("/Font"): DictionaryObject({NameObject("/F1"): writer._add_object(font)}),
+        }),
+    })
+    page[NameObject("/Resources")] = DictionaryObject({
+        NameObject("/XObject"): DictionaryObject({NameObject("/Fm0"): writer._add_object(form)}),
+    })
+    content = DecodedStreamObject()
+    content.set_data(b"q /Fm0 Do Q")
+    page[NameObject("/Contents")] = writer._add_object(content)
+    buf = io.BytesIO()
+    writer.write(buf)
+    return buf.getvalue()
+
+
+def test_extract_pdf_missing_font_bbox_keeps_form_text(pdf_with_missing_font_bbox):
+    text = sm.extract_text("school.pdf", pdf_with_missing_font_bbox)
+    assert "Practice addition: 8 + 7 = 15" in text
+    assert "Then try 9 + 6" in text
+
+
+@pytest.mark.asyncio
+async def test_upload_pdf_missing_font_bbox(client, child_user, pdf_with_missing_font_bbox):
+    response = await client.post(
+        "/api/tutor/materials",
+        files={"file": ("school.pdf", io.BytesIO(pdf_with_missing_font_bbox), "application/pdf")},
+        data={"child_name": child_user.name, "subject": "math"},
+        headers=PIN,
+    )
+    assert response.status_code == 200, response.text
+    listing = await client.get(
+        "/api/tutor/materials", params={"child_name": child_user.name, "subject": "math"}, headers=PIN,
+    )
+    assert listing.status_code == 200
+    assert any(row["id"] == response.json()["id"] and row["original_chars"] >= 40 for row in listing.json())
 
 
 def test_extract_pptx():
@@ -138,6 +313,22 @@ async def test_multiple_materials_ordered_by_upload():
     await add_study_material("ילד-טסט", "math", "b.pdf", "נושא ב", 10)
     rows = await list_study_materials("ילד-טסט", "math")
     assert [r["filename"] for r in rows] == ["a.pdf", "b.pdf"]
+
+
+@pytest.mark.asyncio
+async def test_same_filename_replaces_instead_of_duplicating():
+    """Re-uploading the same filename updates the stored guide - one chip,
+    one prompt entry, no double teaching."""
+    id1 = await add_study_material("ילד-דופ", "math", "summary.pdf", "גרסה ראשונה", 10)
+    id2 = await add_study_material("ילד-דופ", "math", "summary.pdf", "גרסה שנייה", 10)
+    assert id2 == id1
+    rows = await list_study_materials("ילד-דופ", "math")
+    assert len(rows) == 1
+    assert rows[0]["content"] == "גרסה שנייה"
+    # other subject and other child stay independent materials
+    id3 = await add_study_material("ילד-דופ", "english", "summary.pdf", "english", 10)
+    id4 = await add_study_material("ילד-אחר", "math", "summary.pdf", "other child", 10)
+    assert id3 != id1 and id4 != id1
 
 
 # ---------------------------------------------------------------------------
@@ -266,6 +457,113 @@ async def test_long_upload_condensed_via_llm(client, child_user, monkeypatch):
     assert rows[0]["content"] == "מדריך מעובד"
     assert calls, "LLM condensation should have been called for a long file"
     await delete_study_material(rows[0]["id"])
+
+
+@pytest.mark.asyncio
+async def test_upload_scanned_pdf_falls_back_to_vision_ocr(client, child_user, monkeypatch):
+    """A PDF with no text layer (e.g. a scan) goes through vision OCR instead
+    of failing with 'no text found'."""
+    async def fake_ocr(images, mime):
+        return "סיכום: לחצות וכלבים - תרגול קריאה וכתיבה באנגלית"
+
+    monkeypatch.setattr(sm, "_vision_ocr", fake_ocr)
+    monkeypatch.setattr(sm, "_render_pdf_pages", lambda data: [b"png1", b"png2"])
+    resp = await client.post(
+        "/api/tutor/materials",
+        files={"file": ("scan.pdf", io.BytesIO(_blank_pdf_bytes()), "application/pdf")},
+        data={"child_name": child_user.name, "subject": "english"},
+        headers=PIN,
+    )
+    assert resp.status_code == 200, resp.text
+    rows = await list_study_materials(child_user.name, "english")
+    assert "סיכום" in rows[0]["content"]
+    await delete_study_material(rows[0]["id"])
+
+
+@pytest.mark.asyncio
+async def test_upload_audio_clip_transcribed(client, child_user, monkeypatch):
+    import tutors
+
+    async def fake_transcribe(data, filename, subject):
+        return "explanation about fractions recorded by the parent"
+
+    monkeypatch.setattr(tutors, "transcribe_audio", fake_transcribe)
+    resp = await client.post(
+        "/api/tutor/materials",
+        files={"file": ("lesson.m4a", io.BytesIO(b"fake-audio"), "audio/mp4")},
+        data={"child_name": child_user.name, "subject": "math"},
+        headers=PIN,
+    )
+    assert resp.status_code == 200, resp.text
+    rows = await list_study_materials(child_user.name, "math")
+    assert "fractions" in rows[0]["content"]
+    await delete_study_material(rows[0]["id"])
+
+
+@pytest.mark.asyncio
+async def test_upload_image_material_via_vision(client, child_user, monkeypatch):
+    async def fake_ocr(images, mime):
+        return "רשימת מילים למבחן: apple תפוח, banana בננה"
+
+    monkeypatch.setattr(sm, "_vision_ocr", fake_ocr)
+    resp = await client.post(
+        "/api/tutor/materials",
+        files={"file": ("vocab.png", io.BytesIO(b"\x89PNG-img"), "image/png")},
+        data={"child_name": child_user.name, "subject": "english"},
+        headers=PIN,
+    )
+    assert resp.status_code == 200, resp.text
+    rows = await list_study_materials(child_user.name, "english")
+    assert "apple" in rows[0]["content"]
+    await delete_study_material(rows[0]["id"])
+
+
+@pytest.mark.asyncio
+async def test_upload_still_422_when_llm_finds_nothing(client, child_user, monkeypatch):
+    monkeypatch.setattr(sm, "_render_pdf_pages", lambda data: [b"png"])
+    async def empty_ocr(images, mime):
+        return ""
+
+    monkeypatch.setattr(sm, "_vision_ocr", empty_ocr)
+    resp = await client.post(
+        "/api/tutor/materials",
+        files={"file": ("blank.pdf", io.BytesIO(_blank_pdf_bytes()), "application/pdf")},
+        data={"child_name": child_user.name, "subject": "math"},
+        headers=PIN,
+    )
+    assert resp.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_upload_same_filename_marks_replaced(client, child_user):
+    for content, expect_replaced in ((b"first version of the study file", False),
+                                     (b"second version of the study file", True)):
+        resp = await client.post(
+            "/api/tutor/materials",
+            files={"file": ("notes.txt", io.BytesIO(content), "text/plain")},
+            data={"child_name": child_user.name, "subject": "math"},
+            headers=PIN,
+        )
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["replaced"] == expect_replaced
+    rows = await list_study_materials(child_user.name, "math")
+    assert len(rows) == 1 and "second version" in rows[0]["content"]
+    await delete_study_material(rows[0]["id"])
+
+
+@pytest.mark.asyncio
+async def test_upload_422_when_llm_decoding_fails(client, child_user, monkeypatch):
+    async def boom(images, mime):
+        raise RuntimeError("vision down")
+
+    monkeypatch.setattr(sm, "_vision_ocr", boom)
+    resp = await client.post(
+        "/api/tutor/materials",
+        files={"file": ("scan.png", io.BytesIO(b"\x89PNG"), "image/png")},
+        data={"child_name": child_user.name, "subject": "math"},
+        headers=PIN,
+    )
+    assert resp.status_code == 422
 
 
 # ---------------------------------------------------------------------------

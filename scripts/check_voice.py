@@ -255,6 +255,19 @@ def check_tts_stream_retry(browser, html, failures):
     page = browser.new_page(viewport={'width': 390, 'height': 844})
     page.add_init_script(MOCKS)
     page.add_init_script(r"""
+        if (typeof MediaSource === 'undefined') {
+            window.MediaSource = class extends Blob {
+                constructor() {
+                    super([], {type: 'audio/mpeg'});
+                    this.events = new EventTarget();
+                    this.readyState = 'open';
+                    setTimeout(() => this.events.dispatchEvent(new Event('sourceopen')), 0);
+                }
+                static isTypeSupported() { return true; }
+                addEventListener(...args) { this.events.addEventListener(...args); }
+                endOfStream() { this.readyState = 'ended'; }
+            };
+        }
         // Every SourceBuffer append fails the way a mid-play network error
         // does - this is the real failure mode behind the silent tutor.
         MediaSource.prototype.addSourceBuffer = function () {

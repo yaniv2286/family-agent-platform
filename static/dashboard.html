@@ -500,7 +500,38 @@
             var title = el('div', 'subject-title', meta.icon + ' ' + meta.label);
             block.appendChild(title);
 
+            var learning = data.verified_learning;
+            if (learning) {
+                var evidenceBlock = el('div', 'profile-summary');
+                evidenceBlock.appendChild(el('strong', '', 'מעקב למידה מבוסס משימות'));
+                evidenceBlock.appendChild(el('p', '', 'נתוני העבר אינם אבחון מאומת. רמת תרגול אינה ציון ידע או רמת כיתה.'));
+                var practiced = (learning.skills || []).filter(function(s) { return s.attempts > 0; });
+                if (!practiced.length) evidenceBlock.appendChild(el('p', '', 'עדיין אין מספיק ראיות חדשות להערכת התקדמות.'));
+                practiced.forEach(function(s) {
+                    evidenceBlock.appendChild(el('p', '', s.name + ': ' + s.status_label +
+                        ' · הצלחות עצמאיות ' + s.independent_correct + '/' + s.independent_attempts +
+                        ' · ניסיונות עם עזרה ' + s.assisted_attempts +
+                        ' · דרגת תרגול פנימית ' + s.working_difficulty + '/5' +
+                        ' · דרגה שהודגמה גם בחזרה מאוחרת: ' + s.retained_difficulty +
+                        (s.next_review_at ? ' · חזרה: ' + formatTimestamp(s.next_review_at) : '')));
+                    (s.objectives || []).forEach(function(o) {
+                        var mode = o.input_mode === 'voice' ? 'תשובה מתומללת, לא בדיקת הגייה' : o.input_mode === 'solver' ? 'פתרון עם לוח עזרה' : 'תשובה מוקלדת';
+                        evidenceBlock.appendChild(el('div', 'updated-at', o.objective + ' · ' + mode +
+                            ' · הצלחות עצמאיות ' + o.independent_correct + '/' + o.independent_attempts +
+                            ' · ' + o.unique_tasks + ' משימות שונות'));
+                        (o.support_focus || []).forEach(function(f) {
+                            evidenceBlock.appendChild(el('div', 'updated-at', f.label + ' (' + f.count + ' מקרים; השערה לבדיקה, לא אבחון)'));
+                        });
+                        if (o.comparison) evidenceBlock.appendChild(el('div', 'updated-at',
+                            'באותו תחום: ' + o.comparison.first_correct + '/5 במדגם הראשון לעומת ' +
+                            o.comparison.recent_correct + '/5 במדגם האחרון. ' + o.comparison.interpretation));
+                    });
+                });
+                block.appendChild(evidenceBlock);
+            }
+
             if (data.profile_summary) {
+                block.appendChild(el('div', 'updated-at', 'סיכום אוטומטי קודם — אינו מדידת התקדמות:'));
                 var ps = el('div', 'profile-summary', data.profile_summary);
                 block.appendChild(ps);
             } else {

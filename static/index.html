@@ -2292,7 +2292,7 @@
                     <button class="send-button" id="send-button">שלח</button>
                 </div>
                 <button class="end-session-button" id="materials-button" style="background:linear-gradient(135deg,#7c3aed,#a855f7)">📎 העלאת קובץ ללמידה</button>
-                <input type="file" id="material-file-input" accept=".pdf,.pptx,.docx,.txt,.md" style="position: absolute; left: -9999px; opacity: 0; width: 1px; height: 1px; overflow: hidden;">
+                <input type="file" id="material-file-input" accept=".pdf,.pptx,.docx,.txt,.md,image/*,audio/*,.mp4" style="position: absolute; left: -9999px; opacity: 0; width: 1px; height: 1px; overflow: hidden;">
                 <button class="end-session-button" id="games-button" style="background:linear-gradient(135deg,#ffb347,#ff7e5f)">🎮 משחקים</button>
                 <button class="end-session-button" id="end-session-button">🎉 סיום שיעור</button>
             </div>
@@ -2462,7 +2462,7 @@
 
         // Build the request body for the active tutor's endpoint. The dedicated
         // English endpoint doesn't take a `subject` field.
-        function buildChatBody(subject, userId, messagesPayload, idempotencyKey) {
+        function buildChatBody(subject, userId, messagesPayload, idempotencyKey, inputMode = 'text') {
             // A session that once stored a reply-less entry (content missing)
             // 422s the whole request on the server - drop those holes so an
             // already-poisoned cached session heals itself on the next send.
@@ -2471,9 +2471,9 @@
             const key = idempotencyKey || generateIdempotencyKey();
             const focus_skill_id = currentDailySkillSubject === subject ? (currentDailySkill?.skill_id || null) : null;
             if (subject === 'english') {
-                return { user_id: userId, messages: messagesPayload, idempotency_key: key, focus_skill_id };
+                return { user_id: userId, messages: messagesPayload, idempotency_key: key, focus_skill_id, adaptive_learning: true, input_mode: inputMode };
             }
-            return { user_id: userId, subject, messages: messagesPayload, idempotency_key: key, focus_skill_id };
+            return { user_id: userId, subject, messages: messagesPayload, idempotency_key: key, focus_skill_id, adaptive_learning: true, input_mode: inputMode };
         }
 
         function updateTutorToggleUI(subject) {
@@ -2978,8 +2978,9 @@
                         const subject = agent.agent_id.split('_').pop();
                         const progress = tutorProgress?.subjects?.[subject];
                         if (progress) {
-                            const mastery = Math.round((progress.average_mastery || 0) * 100);
-                            progressHtml = `<div class="mastery-summary">${progress.mastered_skills} מיומנויות הושלמו · ${progress.total_attempts} ניסיונות · ${mastery}% שליטה בתרגול</div>`;
+                            const verified = progress.verified_learning;
+                            const retained = (verified?.skills || []).filter(s => s.retained_difficulty > 0).length;
+                            progressHtml = `<div class="mastery-summary">${verified?.evidence_count || 0} ניסיונות מתועדים · ${retained} מיומנויות עם הצלחה בחזרה מאוחרת</div>`;
                         }
                     }
                     card.innerHTML = `<div class="icon">${ui.icon}</div><h3>${escapeFitnessHtml(ui.title)}</h3><p>${escapeFitnessHtml(ui.desc)}</p>${progressHtml}`;
@@ -4425,9 +4426,10 @@
                 // chat AND hand the answer to Koko - she praises it and
                 // continues the lesson with the next exercise, whose own
                 // visual card will appear right away.
+                const solvedUserId = selectedUserId, solvedSubject = selectedSubject;
                 setTimeout(() => {
                     overlay.remove();
-                    if (selectedUserId && selectedSubject) sendMessage(`${answer}`);
+                    if (selectedUserId === solvedUserId && selectedSubject === solvedSubject) sendMessage(`${answer}`, 'solver');
                 }, 5000);
             }
 
@@ -4517,7 +4519,8 @@
         document.getElementById('games-button').addEventListener('click', openGamesMenu);
 
         /* ================= Study materials (upload files for exam prep) =====
-           The child uploads a school file (PDF/PPTX/DOCX/txt) right in the
+           The child uploads a school file (PDF/PPTX/DOCX/txt/image/audio)
+           right in the
            lesson; the backend extracts+condenses it and the tutor then
            teaches it as a structured explain-then-practice lesson. */
         const materialFileInput = document.getElementById('material-file-input');
@@ -5519,7 +5522,7 @@
         let lastSentAt = 0;
         let sendInFlight = false;
         // Send message to tutor
-        async function sendMessage(content) {
+        async function sendMessage(content, inputMode = 'text') {
             if (!selectedUserId || !selectedSubject) {
                 alert('אנא בחר תלמיד ונושא קודם');
                 return;
@@ -5561,7 +5564,7 @@
                 const response = await safeFetch(getChatEndpoint(selectedSubject), {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify(buildChatBody(selectedSubject, selectedUserId, messages, idempotencyKey))
+                    body: JSON.stringify(buildChatBody(selectedSubject, selectedUserId, messages, idempotencyKey, inputMode))
                 });
 
                 const data = await response.json();
@@ -5574,7 +5577,7 @@
                 }
                 addMessage('assistant', data.reply);
                 updatePointsDisplay(data.total_points || 0, data.points_earned || 0);
-                if (typeof data.answer_correct === 'boolean') {
+                if (!data.learning_managed && typeof data.answer_correct === 'boolean') {
                     const skillId = data.skill_id || currentDailySkill?.skill_id;
                     if (skillId) {
                         // Fire-and-forget - don't hold back Koko's voice for a
@@ -5952,7 +5955,7 @@
             }
             textInput.value = transcript;
             if (lessonSlideAnswer) { const answer = lessonSlideAnswer; lessonSlideAnswer = null; answer(transcript); return; }
-            sendMessage(transcript);
+            sendMessage(transcript, 'voice');
         }
 
         function initVoiceRecognition() {
@@ -6273,7 +6276,7 @@
                         slideAnswer(data.text);
                     } else {
                         textInput.value = data.text;
-                        sendMessage(data.text);
+                        sendMessage(data.text, 'voice');
                     }
                 } else {
                     reportClientLog('voice', 'transcription-empty');

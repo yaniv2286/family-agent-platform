@@ -1886,7 +1886,7 @@ async def persona_ui(base_url, verbose) -> list[str]:
     sheet names recipes + offers 'בטל סירובים ונסה שוב' -> reset works ->
     .nx-sheet-x closes -> an eaten card shows only 'בטל דיווח'."""
     fails = []
-    from playwright.async_api import async_playwright
+    from playwright.async_api import async_playwright, expect
     out = REPO / "tmp_screens" / "qa"
     out.mkdir(parents=True, exist_ok=True)
     console_errors, page_errors = [], []
@@ -2019,9 +2019,19 @@ async def persona_ui(base_url, verbose) -> list[str]:
 
         # Eaten card: only 'בטל דיווח' remains as an action.
         try:
+            async def delay_eating_request(route):
+                await asyncio.sleep(2.2)
+                await route.continue_()
+            await page.route("**/api/meals/*/eating-events", delay_eating_request)
             bcard = page.locator('[data-slot-card="breakfast"]')
-            await bcard.locator("button", has_text="אכלתי את זה").click(timeout=8000)
-            await page.wait_for_timeout(1800)
+            async with page.expect_response(
+                lambda r: r.request.method == "POST" and r.url.endswith("/eating-events"), timeout=10000,
+            ) as eating_response:
+                await bcard.locator("button", has_text="אכלתי את זה").click(timeout=8000)
+            response = await eating_response.value
+            if response.status != 200:
+                fails.append(f"P11 eating report failed: HTTP {response.status}")
+            await expect(bcard.locator("button")).to_have_text(["בטל דיווח"], timeout=10000)
             btns = [t.strip()
                     for t in await bcard.locator("button").all_inner_texts()]
             if btns != ["בטל דיווח"]:

@@ -923,6 +923,55 @@ class TutorPracticeAttempt(TutorHistoryBase):
     )
 
 
+class TutorLearningTask(TutorHistoryBase):
+    __tablename__ = "tutor_learning_tasks"
+
+    id = Column(String, primary_key=True)
+    child_name = Column(String, nullable=False, index=True)
+    subject = Column(String, nullable=False, index=True)
+    task_json = Column(Text, nullable=False)
+    hints_used = Column(Integer, nullable=False, default=0)
+    revision = Column(Integer, nullable=False, default=0)
+    answered_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+
+
+class TutorLearningEvidence(TutorHistoryBase):
+    __tablename__ = "tutor_learning_evidence"
+
+    id = Column(Integer, primary_key=True)
+    task_id = Column(String, nullable=False, unique=True)
+    child_name = Column(String, nullable=False, index=True)
+    subject = Column(String, nullable=False, index=True)
+    skill_id = Column(String, nullable=False)
+    objective = Column(String, nullable=False)
+    error_signal = Column(String, nullable=True)
+    answer_message_id = Column(Integer, nullable=True)
+    variant = Column(String, nullable=False)
+    difficulty = Column(Integer, nullable=False)
+    mode = Column(String, nullable=False)
+    correct = Column(Integer, nullable=False)
+    independent = Column(Integer, nullable=False)
+    hints_used = Column(Integer, nullable=False)
+    input_mode = Column(String, nullable=False, default="text")
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+
+
+class TutorLearningTurn(TutorHistoryBase):
+    __tablename__ = "tutor_learning_turns"
+
+    id = Column(Integer, primary_key=True)
+    child_name = Column(String, nullable=False, index=True)
+    subject = Column(String, nullable=False)
+    request_key = Column(String, nullable=False)
+    response_json = Column(Text, nullable=False)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+
+    __table_args__ = (
+        Index("uq_tutor_learning_turn", "child_name", "subject", "request_key", unique=True),
+    )
+
+
 async def _table_columns(conn, table_name: str):
     """Return the set of column names currently present in a SQLite table
     (empty set if the table doesn't exist yet).
@@ -991,11 +1040,26 @@ async def _migrate_tutor_history_schema(conn):
 
 async def add_study_material(child_name: str, subject: str, filename: str,
                              content: str, original_chars: int) -> int:
+    """Upsert by (child_name, subject, filename): re-uploading the same file
+    name replaces the stored guide instead of stacking duplicate chips and
+    injecting the same material into the prompt twice."""
     async with TutorHistorySessionLocal() as db:
-        row = StudyMaterial(child_name=child_name, subject=subject,
-                            filename=filename, content=content,
-                            original_chars=original_chars)
-        db.add(row)
+        q = select(StudyMaterial).where(
+            StudyMaterial.child_name == child_name,
+            StudyMaterial.subject == subject,
+            StudyMaterial.filename == filename,
+        )
+        row = (await db.execute(q)).scalars().first()
+        if row is not None:
+            row.content = content
+            row.original_chars = original_chars
+            row.active = 1
+            row.created_at = datetime.utcnow()
+        else:
+            row = StudyMaterial(child_name=child_name, subject=subject,
+                                filename=filename, content=content,
+                                original_chars=original_chars)
+            db.add(row)
         await db.commit()
         await db.refresh(row)
         return row.id

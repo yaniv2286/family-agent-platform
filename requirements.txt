@@ -24,6 +24,7 @@ pandas==2.2.3
 requests==2.32.3
 gspread==6.1.4
 google-auth==2.38.0
-pypdf==6.6.0
+pypdf==6.6.1
+pypdfium2==5.6.0
 python-pptx==1.0.2
 python-docx==1.1.2
