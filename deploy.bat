@@ -12,9 +12,10 @@
 :: DEPLOY_NEURALTRADER / DEPLOY_VOLATILITYHUNTER are deprecated - choose the
 :: unit explicitly via --unit. DEPLOY_QA_MOCK=0 still skips the Koko QA gate.
 python "%~dp0scripts\deploy_manager.py" %*
-if %ERRORLEVEL% NEQ 0 (
-    echo [ERROR] Deploy failed with code %ERRORLEVEL%
+set "RC=%ERRORLEVEL%"
+if %RC% NEQ 0 (
+    echo [ERROR] Deploy failed with code %RC%
+    :: Pause keeps a double-clicked console open; reads EOF instantly under automation.
     pause
-    exit /b %ERRORLEVEL%
 )
-pause
+exit /b %RC%
