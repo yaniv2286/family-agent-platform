@@ -433,6 +433,8 @@
 
     <div class="control-center" id="land-panel" style="display:none"></div>
 
+    <div class="control-center" id="relocation-panel" style="display:none"></div>
+
     <div class="pin-modal" id="pin-modal">
         <div class="pin-content">
             <h2>קוד כניסה</h2>
@@ -961,6 +963,7 @@
                     loadDashboard();
                     loadControlCenter();
                     loadLandPanel();
+                    loadRelocationPanel();
                 } else {
                     if (err) err.textContent = '\u05E7\u05D5\u05D3 \u05E9\u05D2\u05D5\u05D9, \u05E0\u05E1\u05D4 \u05E9\u05D5\u05D1';
                 }
@@ -974,7 +977,7 @@
             if (stored) {
                 try {
                     var resp = await fetch('/api/ping', { method: 'GET', headers: { 'x-app-pin': stored } });
-                    if (resp.ok) { loadDashboard(); loadControlCenter(); loadLandPanel(); return; }
+                    if (resp.ok) { loadDashboard(); loadControlCenter(); loadLandPanel(); loadRelocationPanel(); return; }
                 } catch (e) { /* fall through */ }
                 localStorage.removeItem('app_pin');
             }
@@ -1112,6 +1115,37 @@
                     clearInterval(LAND_POLL_TIMER);
                     LAND_POLL_TIMER = null;
                 }
+            } catch (e) {
+                if (e.message === 'PIN required') return;
+                panel.style.display = 'none';
+            }
+        }
+
+        async function loadRelocationPanel() {
+            var panel = document.getElementById('relocation-panel');
+            try {
+                var resp = await apiFetch('/api/relocation/status');
+                if (!resp.ok) throw new Error('HTTP ' + resp.status);
+                var data = await resp.json();
+                panel.textContent = '';
+                var card = el('div', 'child-card');
+                var header = el('div', 'child-card-header');
+                header.appendChild(el('h2', '', '🇺🇸 Relocate USA'));
+                card.appendChild(header);
+                var counts = data.counts || {};
+                card.appendChild(el('div', 'profile-summary',
+                    'eligible: ' + (counts.eligible || 0) + ' · clarification: ' + (counts.clarification || 0) +
+                    ' · submitted: ' + (counts.submitted || 0) + ' · manual: ' + (counts.manual_required || 0)));
+                var last = (data.last_runs || [])[0] || {};
+                card.appendChild(el('div', 'profile-summary',
+                    'last run: ' + (last.run_type || 'none') + ' · ' + (last.status || 'idle')));
+                var btns = el('div', 'directive-meta');
+                var openBtn = el('button', 'directive-btn', 'Open Relocation Workspace');
+                openBtn.addEventListener('click', function() { window.location.href = '/relocation'; });
+                btns.appendChild(openBtn);
+                card.appendChild(btns);
+                panel.appendChild(card);
+                panel.style.display = '';
             } catch (e) {
                 if (e.message === 'PIN required') return;
                 panel.style.display = 'none';

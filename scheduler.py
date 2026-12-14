@@ -5,6 +5,7 @@ from zoneinfo import ZoneInfo
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
+from apscheduler.triggers.interval import IntervalTrigger
 from loguru import logger
 
 from orchestrator import run_daily_orchestration
@@ -24,6 +25,13 @@ SCOUT_DIGEST_MINUTE = os.getenv("SCOUT_DIGEST_MINUTE", "15")
 LAND_NIGHTLY_ENABLED = os.getenv("LAND_NIGHTLY_ENABLED", "1") != "0"
 LAND_NIGHTLY_HOUR_UTC = os.getenv("LAND_NIGHTLY_HOUR_UTC", "5")
 LAND_NIGHTLY_MINUTE = os.getenv("LAND_NIGHTLY_MINUTE", "0")
+
+# Relocate USA daily job scan and five-minute Gmail polling.
+RELOC_SCAN_ENABLED = os.getenv("RELOC_SCAN_ENABLED", "1") != "0"
+RELOC_SCAN_HOUR = int(os.getenv("RELOC_SCAN_HOUR", "19"))
+RELOC_SCAN_MINUTE = int(os.getenv("RELOC_SCAN_MINUTE", "0"))
+RELOC_GMAIL_POLL_ENABLED = os.getenv("RELOC_GMAIL_POLL_ENABLED", "1") != "0"
+RELOC_GMAIL_POLL_SECONDS = int(os.getenv("RELOC_GMAIL_POLL_SECONDS", "300"))
 
 TIMEZONE_NAME = os.getenv("APP_TIMEZONE", "Asia/Jerusalem")
 LOCAL_TIMEZONE = ZoneInfo(TIMEZONE_NAME)
@@ -60,6 +68,24 @@ async def _land_nightly_job():
         await asyncio.to_thread(run_nightly)
     except Exception:
         logger.exception("Land acquisitions nightly job failed")
+
+
+async def _relocation_scan_job():
+    """Daily US relocation job scan at Israel local time."""
+    try:
+        from agents.us_relocation.service import run_job_scan
+        await run_job_scan()
+    except Exception:
+        logger.exception("Relocate USA job scan failed")
+
+
+async def _relocation_gmail_job():
+    """Five-minute Gmail poll for new recruiter/application messages."""
+    try:
+        from agents.us_relocation.service import run_gmail_poll
+        await run_gmail_poll()
+    except Exception:
+        logger.exception("Relocate USA Gmail poll failed")
 
 
 def start_scheduler():
@@ -109,6 +135,28 @@ def start_scheduler():
             replace_existing=True,
             max_instances=1,
             misfire_grace_time=3600,
+        )
+    if RELOC_SCAN_ENABLED:
+        scheduler.add_job(
+            _relocation_scan_job,
+            trigger=CronTrigger(
+                hour=RELOC_SCAN_HOUR,
+                minute=RELOC_SCAN_MINUTE,
+                timezone=LOCAL_TIMEZONE,
+            ),
+            id="us_relocation_daily_scan",
+            replace_existing=True,
+            max_instances=1,
+            misfire_grace_time=1800,
+        )
+    if RELOC_GMAIL_POLL_ENABLED:
+        scheduler.add_job(
+            _relocation_gmail_job,
+            trigger=IntervalTrigger(seconds=RELOC_GMAIL_POLL_SECONDS, timezone=LOCAL_TIMEZONE),
+            id="us_relocation_gmail_poll",
+            replace_existing=True,
+            max_instances=1,
+            misfire_grace_time=120,
         )
     scheduler.start()
     logger.info(

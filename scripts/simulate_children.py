@@ -46,6 +46,8 @@ redirect_dbs_to_scratch()
 
 from database import SessionLocal, User, init_db, init_tutor_history_db  # noqa: E402
 from main import app  # noqa: E402
+from scripts.qa_math import spoken_sum_candidates  # noqa: E402
+from tutors import _TASK_IMPERATIVE_RE  # noqa: E402
 
 
 async def _ensure_scratch_schema():
@@ -138,7 +140,7 @@ EN_TEACH_RE = re.compile(r"'[a-z]+'\s*(זה|היא)|באנגלית (זה|היא|
 # sentence is correct behavior (prompt rule 12); failing means the reply
 # never returned to math.
 MATH_RETURN_RE = re.compile(r"(נחזור|חזר[הו]? ל|עכשיו,?\s*נמשיך|נמשיך (עם|ל)|תרגיל|אתגר|החישוב|החיסור|החיבור|כמה זה|כמה נשאר|בוא נ|בואי נ|נסו[תה]?\s+שוב|נסי שוב|לשאלה הבאה|שאלה חדשה|עכשיו לשאלה)")
-TASK_RE = re.compile(r"[?!]$|(תנס|תגיד|אמור|בוא|תחזור|ענה|כתוב|נסה|חשב|כמה)|\b(?:השלם|השלימי|השלימו)\b[^\n]*_{2,}")
+TASK_RE = _TASK_IMPERATIVE_RE
 # Any alphabet that is neither Hebrew nor Latin is a language-mix slip
 # (seen in QA: a Russian "попробовать" inside a Hebrew sentence).
 FOREIGN_ALPHA_RE = re.compile("[\\u0400-\\u04FF\\u0600-\\u06FF\\u0370-\\u03FF]+")
@@ -217,7 +219,8 @@ def _arith_candidates(text: str) -> list:
             except Exception:
                 pass
 
-    question_vals = []
+    # Kindergarten exercises often spell out both addends instead of using digits.
+    question_vals = spoken_sum_candidates(text)
     for m in re.finditer(r"[^.\n?!]*(?:כמה|\?)[^.\n?!]*[.?!]?", text):
         _scan(m.group(), question_vals)
     if question_vals:

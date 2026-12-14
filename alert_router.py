@@ -10,18 +10,10 @@ import traceback
 from email.mime.text import MIMEText
 from typing import Optional
 
-import httpx
 from loguru import logger
 
 from exceptions import AppError
-
-
-def _telegram_creds() -> tuple[Optional[str], Optional[str]]:
-    token = os.getenv("TELEGRAM_BOT_TOKEN")
-    chat_id = os.getenv("TELEGRAM_CHAT_ID")
-    if not token or token.strip().lower().startswith("your") or not chat_id:
-        return None, None
-    return token, chat_id
+from telegram_delivery import AGENT_TITLES, send_telegram_message
 
 
 def _email_creds() -> tuple[Optional[str], Optional[str], Optional[str]]:
@@ -54,20 +46,10 @@ def _format_alert(
     return "\n".join(lines)
 
 
-async def send_telegram(text: str) -> bool:
-    """Best-effort Telegram alert."""
-    token, chat_id = _telegram_creds()
-    if not token or not chat_id:
-        return False
-    url = f"https://api.telegram.org/bot{token}/sendMessage"
-    try:
-        async with httpx.AsyncClient(timeout=15.0) as client:
-            response = await client.post(url, json={"chat_id": chat_id, "text": text[:4000]})
-            response.raise_for_status()
-        return True
-    except Exception:
-        logger.exception("Telegram alert failed")
-        return False
+async def send_telegram(text: str, *, component: str = "") -> bool:
+    """Best-effort operational alert, retaining a known source agent if available."""
+    source = component if component in AGENT_TITLES else "system_alert"
+    return await send_telegram_message(text[:4000], source_agent=source)
 
 
 def send_email(subject: str, body: str) -> bool:
@@ -110,7 +92,7 @@ async def alert(
     text = _format_alert(level, component, message, error=error, request_id=request_id)
     logger.bind(level=level, component=component, request_id=request_id).error(text)
 
-    telegram_ok = await send_telegram(text)
+    telegram_ok = await send_telegram(text, component=component)
 
     email_body = text
     if exc:

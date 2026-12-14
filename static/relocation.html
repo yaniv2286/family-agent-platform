@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Relocate USA — ניהול משרות ורילוקיישן</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}body{font-family:'Segoe UI',Tahoma,Arial,sans-serif;background:#f4f6f9;color:#2c3440;min-height:100vh}.header{background:#17395c;color:#fff;padding:18px 22px}.header h1{font-size:1.35em}.header p{font-size:.85em;color:#c6d5e4;margin-top:4px}.page{max-width:1400px;margin:0 auto;padding:18px 14px 70px}.section{background:#fff;border:1px solid #dde3ea;border-radius:12px;margin-bottom:16px;overflow:hidden}.section>h2{font-size:1.02em;color:#17395c;padding:13px 16px;border-bottom:1px solid #e7edf3;background:#fbfcfe}.body{padding:14px 16px}.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:10px}.card{background:#f7fafc;border:1px solid #dfe7ef;border-radius:10px;padding:10px 12px}.card .k{font-size:.78em;color:#68778b}.card .v{font-weight:800;color:#17395c;font-size:1.25em;margin-top:4px}.card.warn .v{color:#9a6a00}.card.good .v{color:#18743a}.btn{padding:8px 14px;border:0;border-radius:8px;background:#17395c;color:#fff;font-weight:700;font-family:inherit;cursor:pointer}.btn:hover{background:#255078}.btn.secondary{background:#e7edf4;color:#17395c;border:1px solid #c7d2df}.btn.danger{background:#b3271e}.btn.small{font-size:.78em;padding:5px 9px}.btn:disabled{background:#aeb9c6;cursor:not-allowed}.btn-row{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}.chips{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px}.chip{padding:6px 12px;border:1px solid #c7d2df;background:#fff;border-radius:18px;font-family:inherit;cursor:pointer;color:#59687c}.chip.active{background:#17395c;color:#fff;border-color:#17395c}.table-wrap{overflow:auto}table{width:100%;border-collapse:collapse;font-size:.84em}th{background:#eff4f8;color:#17395c;text-align:right;padding:8px;border-bottom:2px solid #d6dfe8;white-space:nowrap}td{padding:8px;border-bottom:1px solid #edf1f5;vertical-align:top}.badge{display:inline-block;border-radius:12px;padding:2px 9px;font-size:.82em;font-weight:800;white-space:nowrap}.b-eligible{background:#e0f3e6;color:#18743a}.b-clarification{background:#fff1cf;color:#946400}.b-rejected,.b-submission_failed{background:#fbe3e1;color:#b3271e}.b-submitted{background:#dff0ff;color:#0b5cad}.b-manual_required,.b-approved{background:#ece5fb;color:#6240a6}.b-kla_internal{background:#e5f4f7;color:#176878}.b-default{background:#edf1f5;color:#59687c}.muted{color:#748399;font-size:.82em}.mono{direction:ltr;text-align:left;font-family:Consolas,monospace}.detail{background:#f8fafc;border:1px solid #e2e8ef;border-radius:8px;padding:9px;margin-top:6px}.detail-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:6px 16px}.kv{font-size:.8em}.kv b{color:#17395c}.empty{padding:28px;text-align:center;color:#8390a2;background:#f8fafc;border:1px dashed #cbd5df;border-radius:10px}.status-line{font-size:.83em;color:#65758a;margin-top:10px}.pin-modal{display:none;position:fixed;inset:0;background:rgba(0,0,0,.5);align-items:center;justify-content:center;z-index:99}.pin-modal.show{display:flex}.pin-box{background:#fff;border-radius:14px;padding:24px;min-width:280px;text-align:center}.pin-box input{width:90%;padding:10px;font-size:1.1em;border:2px solid #d7dee7;border-radius:9px;margin:12px 0;text-align:center}.err{color:#b3271e;font-size:.85em;min-height:20px}@media(max-width:700px){.grid{grid-template-columns:repeat(2,1fr)}th,td{font-size:.78em}.header h1{font-size:1.1em}}
+</style>
+</head>
+<body>
+<div class="header"><h1>🇺🇸 Relocate USA — סוכן משרות ורילוקיישן</h1><p>סריקה יומית 19:00 שעון ישראל · ניטור Gmail כל 5 דקות · הגשה אמיתית רק לאחר אישור מפורש</p></div>
+<div class="page">
+  <div class="section"><h2>סטטוס מערכת</h2><div class="body">
+    <div class="grid" id="counts"></div>
+    <div class="status-line" id="config"></div>
+    <div class="status-line" id="runs"></div>
+    <div class="btn-row">
+      <button class="btn" onclick="runScan(this)">הרץ סריקת משרות</button>
+      <button class="btn secondary" onclick="runGmail(this)">בדוק Gmail עכשיו</button>
+      <button class="btn secondary" onclick="submitAll(this)">הכן אישור ל״תגיש להכל״</button>
+      <button class="btn secondary" onclick="loadAll()">רענן</button>
+    </div>
+  </div></div>
+
+  <div class="section"><h2>משרות</h2><div class="body">
+    <div class="chips" id="statusChips"></div>
+    <div class="table-wrap" id="jobs"><div class="empty">טוען משרות…</div></div>
+  </div></div>
+
+  <div class="section"><h2>הגשות ואישורים</h2><div class="body"><div class="table-wrap" id="applications"><div class="empty">טוען הגשות…</div></div></div></div>
+  <div class="section"><h2>Gmail — מגייסים, ראיונות וסטטוסים</h2><div class="body"><div class="table-wrap" id="emails"><div class="empty">טוען מיילים…</div></div></div></div>
+</div>
+<div class="pin-modal" id="pinModal"><div class="pin-box"><h2>קוד הורה/מנהל</h2><input id="pin" type="password" inputmode="numeric" maxlength="20" placeholder="PIN"><button class="btn" onclick="savePin()">כניסה</button><div class="err" id="pinErr"></div></div></div>
+<script>
+const statuses=['eligible','clarification','manual_required','approved','submitted','submission_failed','rejected','kla_internal'];
+const he={eligible:'מתאימות',clarification:'לבירור',manual_required:'דורש ידני',approved:'אושרו',submitted:'הוגשו',submission_failed:'כשל הגשה',rejected:'נדחו',kla_internal:'KLA פנימי',all:'הכל'};
+let currentStatus='eligible', jobs=[], applications=[], emails=[], statusData={};
+function $(id){return document.getElementById(id)}
+function pin(){return localStorage.getItem('app_pin')||''}
+function hdr(){return pin()?{'x-app-pin':pin()}:{}}
+async function api(url,opt={}){opt.headers=Object.assign(hdr(),opt.headers||{});const r=await fetch(url,opt);if(r.status===401||r.status===403){$('pinModal').classList.add('show');throw new Error('unauthorized')}if(!r.ok)throw new Error((await r.json().catch(()=>({detail:r.statusText}))).detail||r.statusText);return r.json()}
+function savePin(){localStorage.setItem('app_pin',$('pin').value.trim());$('pinModal').classList.remove('show');loadAll()}
+$('pin').addEventListener('keydown',e=>{if(e.key==='Enter')savePin()});
+function esc(s){return String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
+function money(n){return n?`$${Number(n).toLocaleString()}`:'—'}
+function dt(s){return s?new Date(s).toLocaleString('he-IL'):'—'}
+function badge(s){return `<span class="badge b-${esc(s)}">${he[s]||esc(s)}</span>`}
+function toast(msg){alert(msg)}
+async function loadStatus(){statusData=await api('/api/relocation/status');const c=statusData.counts||{};$('counts').innerHTML=statuses.map(s=>`<div class="card ${s==='eligible'?'good':s==='clarification'?'warn':''}"><div class="k">${he[s]||s}</div><div class="v">${c[s]||0}</div></div>`).join('');const cfg=statusData.config||{};const src=cfg.sources||{};const srcText=Object.keys(src).filter(k=>Array.isArray(src[k])?src[k].length:src[k]).map(k=>Array.isArray(src[k])?`${k}(${src[k].length})`:k).join(', ')||'לא הוגדרו';$('config').innerHTML=`מקורות: <span class="mono">${esc(srcText)}</span> · Gmail: ${cfg.gmail_configured?'מחובר':'לא מוגדר'} · Auto-submit: ${cfg.autosubmit_enabled?'פעיל':'כבוי'} · קו"ח: ${cfg.resume_exists?'נמצאו':'לא נמצאו'}`;$('runs').innerHTML=(statusData.last_runs||[]).slice(0,3).map(r=>`${r.run_type}: ${r.status} · ${dt(r.finished_at||r.started_at)}${r.error?' · '+esc(r.error):''}`).join(' | ')}
+async function loadJobs(){const q=currentStatus==='all'?'':'?status='+currentStatus;const d=await api('/api/relocation/jobs'+q);jobs=d.jobs||[];renderChips();renderJobs()}
+function renderChips(){$('statusChips').innerHTML=['all',...statuses].map(s=>`<button class="chip ${s===currentStatus?'active':''}" onclick="currentStatus='${s}';loadJobs()">${he[s]||s}</button>`).join('')}
+function evidence(e){if(!e)return'';const bits=[];if(e.visa)bits.push('Visa: '+e.visa);if(e.relocation)bits.push('Relocation: '+e.relocation);if(e.salary)bits.push('Salary: '+e.salary);return bits.join(' · ')}
+function actionButtons(j){let h='';if(j.status==='eligible'&&j.apply_supported)h+=`<button class="btn small" onclick="approveJob(${j.id},this)">תגיש</button> `;if(j.status==='clarification')h+=`<button class="btn small secondary" onclick="markEligible(${j.id},this)">אומת</button> `;if(['eligible','clarification','manual_required','new'].includes(j.status))h+=`<button class="btn small danger" onclick="rejectJob(${j.id},this)">דחה</button>`;return h||'<span class="muted">—</span>'}
+function renderJobs(){if(!jobs.length){$('jobs').innerHTML='<div class="empty">אין משרות בסטטוס הזה</div>';return}$('jobs').innerHTML=`<table><thead><tr><th>משרה</th><th>חברה</th><th>מיקום</th><th>סטטוס</th><th>שכר</th><th>ATS</th><th>נראתה</th><th>פעולות</th></tr></thead><tbody>${jobs.map(j=>`<tr><td><b>${esc(j.title)}</b><div class="muted mono">${esc(j.url||'')}</div>${j.clarification_reasons?.length?`<div class="detail">לבירור: ${esc(j.clarification_reasons.join('; '))}</div>`:''}${j.rejection_reasons?.length?`<div class="detail">דחייה: ${esc(j.rejection_reasons.join('; '))}</div>`:''}<div class="muted">${esc(evidence(j.evidence))}</div></td><td>${esc(j.company)}</td><td>${esc(j.location||'—')}<div class="muted">${j.location_bucket==='tx_az'?'TX/AZ':'US'}</div></td><td>${badge(j.status)}</td><td>${j.salary_min&&j.salary_max?money(j.salary_min)+'–'+money(j.salary_max):'—'}<div class="muted">תשובה: ${money(j.salary_answer)}</div></td><td>${j.apply_supported?'נתמך':'ידני'}<div class="muted">${esc(j.apply_block_reason||'')}</div></td><td>${dt(j.last_seen_at)}<div class="muted">${j.notified_at?'נשלחה התראה':''}</div></td><td>${actionButtons(j)}</td></tr>`).join('')}</tbody></table>`}
+async function loadApplications(){const d=await api('/api/relocation/applications');applications=d.applications||[];$('applications').innerHTML=applications.length?`<table><thead><tr><th>ID</th><th>משרה</th><th>אישור</th><th>סטטוס</th><th>ניסיונות</th><th>אישור קליטה/שגיאה</th><th>עודכן</th></tr></thead><tbody>${applications.map(a=>`<tr><td>${a.id}</td><td>${a.job_id}</td><td>${esc(a.approval_mode)}${a.batch_id?' · batch '+a.batch_id:''}</td><td>${badge(a.status)}</td><td>${a.attempt_count}</td><td class="mono">${esc(a.confirmation_text||a.error||'')}</td><td>${dt(a.updated_at)}</td></tr>`).join('')}</tbody></table>`:'<div class="empty">אין הגשות עדיין</div>'}
+function canDraft(e){return ['interview','assessment','recruiter','offer'].includes(e.category)&&!/(no-?reply|do-?not-?reply|donotreply|mailer-daemon|notifications?|alerts?)/i.test(e.sender||'')}
+async function loadEmails(){const d=await api('/api/relocation/emails');emails=d.emails||[];$('emails').innerHTML=emails.length?`<table><thead><tr><th>זמן</th><th>מאת</th><th>נושא</th><th>קטגוריה</th><th>משרה</th><th>סטטוס</th><th>פעולה</th></tr></thead><tbody>${emails.map(e=>`<tr><td>${dt(e.received_at)}</td><td class="mono">${esc(e.sender||'')}</td><td><b>${esc(e.subject||'')}</b><div class="muted">${esc(e.snippet||'')}</div>${e.draft_body?`<div class="detail"><b>טיוטה:</b> ${esc(e.draft_body.slice(0,500))}</div>`:''}</td><td>${esc(e.category)}</td><td>${e.related_job_id||'—'}</td><td>${esc(e.status)}</td><td>${e.gmail_draft_id?'<span class="muted">טיוטה קיימת</span>':canDraft(e)?`<button class="btn small secondary" onclick="draftEmail(${e.id},this)">צור טיוטה</button>`:'<span class="muted">—</span>'}</td></tr>`).join('')}</tbody></table>`:'<div class="empty">אין מיילים רלוונטיים עדיין</div>'}
+async function btn(btn,promise){btn.disabled=true;try{const r=await promise;toast(JSON.stringify(r,null,2));loadAll()}catch(e){toast('שגיאה: '+e.message)}finally{btn.disabled=false}}
+function runScan(b){btn(b,api('/api/relocation/run-scan',{method:'POST'}))}
+function runGmail(b){btn(b,api('/api/relocation/run-gmail',{method:'POST'}))}
+async function submitAll(b){b.disabled=true;try{const d=await api('/api/relocation/submit-all?channel=api',{method:'POST'});if(d.status!=='pending'){toast(JSON.stringify(d,null,2));loadAll();return}const names=(d.jobs||[]).map(j=>`${j.title} — ${j.company}`).join('\n');if(confirm('לאשר הגשה אמיתית לרשימה הקפואה הבאה?\n\n'+names)){const r=await api(`/api/relocation/batches/${d.batch_id}/execute`,{method:'POST'});toast(JSON.stringify(r,null,2))}loadAll()}catch(e){toast('שגיאה: '+e.message)}finally{b.disabled=false}}
+function approveJob(id,b){if(confirm('לאשר הגשה אמיתית למשרה '+id+'?'))btn(b,api(`/api/relocation/jobs/${id}/approve`,{method:'POST'}))}
+function rejectJob(id,b){btn(b,api(`/api/relocation/jobs/${id}/reject`,{method:'POST'}))}
+function markEligible(id,b){btn(b,api(`/api/relocation/jobs/${id}/eligible`,{method:'POST'}))}
+function draftEmail(id,b){btn(b,api(`/api/relocation/emails/${id}/draft`,{method:'POST'}))}
+async function loadAll(){try{await Promise.all([loadStatus(),loadJobs(),loadApplications(),loadEmails()])}catch(e){console.error(e)}}
+if(!pin())$('pinModal').classList.add('show');loadAll();setInterval(loadAll,30000);
+</script>
+</body>
+</html>

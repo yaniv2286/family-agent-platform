@@ -114,6 +114,41 @@ To add a new built-in agent:
 3. Register any mesh handlers with `agent_mesh.on_event(...)` or `agent_mesh.on_ask(...)`.
 4. Run the mock test suite to ensure no regressions.
 
+## Agent Organisation (manager hierarchy)
+
+The platform is organised like a company: `orchestrator` ("Marshal") is the
+platform manager; every agent belongs to a domain and reports to a domain
+manager. The org is data-driven - `registered_agents` carries `domain`,
+`manager_agent_id`, `deploy_unit`, `criticality`, `display_name`, seeded
+from `database.BUILTIN_AGENTS`.
+
+- **Domain managers** (`agents/domain_manager_agent.py`, `/api/managers/*`):
+  tutoring_manager ("Dean"), wellness_manager ("Vita"), trading_manager
+  ("Broker"), ops_manager ("Pilot"). Standard mesh intents: `delegate`
+  (routes an intent to the right child - local via mesh, remote via
+  AgentConnector), `health_report`, `run_qa`. `GET /api/managers/org`
+  returns the full org tree; `GET /api/managers/{id}/team` its roster.
+- **QA organisation** (`agents/qa_agent.py`, `/api/qa/*`): qa_manager
+  ("Inspector") leads qa_tutoring/qa_wellness/qa_ops/qa_trading - each wraps the
+  domain's workers in `scripts/qa`. `POST /api/qa/run-now {domain, mode}`,
+  `GET /api/qa/report`, `GET /api/qa/workers`. Same workers the deploy
+  gate runs.
+- **Info hub** (`agents/info_hub_agent.py`, "Atlas", `/api/info/*`): central
+  information router. `POST /api/info/route` accepts a `topic` /
+  `capability` / `to_agent` / free `text` and forwards it to the owning
+  agent via the mesh (falls back to the `data` agent). `GET
+  /api/info/catalog` lists every agent's domain/manager/capabilities.
+- **Deploy units** (`scripts/deploy_manager.py` + `scripts/deploy/units.py`):
+  every stack deploys itself - `deploy.bat [--unit koko|neuraltrader|
+  volatilityhunter|all]` (default `koko` ONLY). A unit owns its gates,
+  archive, uploads, remote dir and compose project; siblings are never
+  touched. `--dry-run` prints the plan. The visual org chart is
+  `docs/agent_org.svg`, regenerated with `python scripts/build_org_chart.py`.
+
+To add an agent: register it in `BUILTIN_AGENTS` (domain, manager, deploy
+unit, display name), create its module/router, wire it in `main.py`, and add
+a QA worker to its domain QA agent in `scripts/qa/registry.py`.
+
 ## Scout Ideas (social collection agent)
 
 `agents/scout_ideas_agent.py` collects investment-related posts/articles on a
@@ -457,3 +492,66 @@ only with an actual blank; praise alone still fails the task-presence check.
 The Windows WebKit voice regression supplies a scoped MediaSource mock where
 native MSE is absent, so its injected stream failure actually exercises retry;
 production browsers without MSE keep the normal blob playback fallback.
+
+## Relocate USA agent
+
+`agents/us_relocation/` implements Yaniv's personal US relocation agent
+(`us_relocation_agent`, shown as "Relocate USA"). It scans configured public
+job sources daily at 19:00 Asia/Jerusalem and polls the monitoring Gmail
+account every five minutes. Required matching evidence is fail-closed: both
+explicit employer work-visa sponsorship and explicit international relocation
+assistance must be present; generic domestic relocation goes to clarification,
+and missing evidence rejects the posting. KLA internal-track jobs stay manual.
+
+Endpoints are under `/api/relocation/*`; the standalone management page is
+`/relocation` (`static/relocation.html`) and the dashboard links to it for
+parent/admin roles. Telegram callbacks use the `r:` prefix and are routed by
+`agents/messenger_agent.py`; outbound messages use `telegram_delivery.py`'s
+agent header. Draft replies are English-only Gmail drafts. There is
+intentionally no Gmail send method.
+
+Real ATS submission is supported only for Greenhouse/Lever-hosted forms and
+only after an explicit single-job or frozen-list batch approval. Unknown
+required fields, CAPTCHA/login, unsupported ATS hosts, and unverifiable
+confirmation fail closed to `manual_required`; `submitted` is recorded only
+after a submission confirmation is detected. The agent never retries a
+submission after ambiguous confirmation.
+
+Configuration lives in `.env.example` under `RELOC_*`/`GMAIL_*`. Generate the
+local Gmail OAuth values with `python scripts/relocation_gmail_auth.py
+--write-env`; the refresh token is written only to `.env`. The focused mock
+tests are `python -m pytest tests/test_us_relocation.py -q`; the full
+pre-change gate remains `python -m pytest tests -v --ignore=tests/test_live_llm.py`.
+
+## QA manager and workers
+
+`python scripts/qa_manager.py` is the platform QA manager. Every registered
+agent owns a `CompositeQAWorker`; a composite is itself a `QAWorker`, so QA
+managers can delegate to other QA managers without special-casing the tree.
+Current agents:
+
+- `koko_tutors` -> `simulate_children.py` (`mock` = smoke; `live` = paid child simulation)
+- `meal_coach` -> `simulate_meal_flow.py` (`mock` = coach/child/persona; `full`/`ui` = browser; `live` = assistant LLM)
+- `us_relocation_agent` -> `simulate_relocation_flow.py` (`mock` = API, seeded scan, approvals, Gmail fakes; `ui`/`full` = browser; `live` = draft LLM)
+
+Commands:
+
+```powershell
+python scripts/qa_manager.py --list
+python scripts/qa_manager.py --agent us_relocation_agent --mode mock   # free
+python scripts/qa_manager.py --agent us_relocation_agent --mode ui     # local Chrome
+python scripts/qa_manager.py --agent all --mode mock                   # all free workers
+python scripts/qa_manager.py --agent all --mode live                   # explicit paid LLM runs
+```
+
+`deploy.bat` runs `--agent all --mode mock` by default after pytest; set
+`DEPLOY_QA_MOCK=0` only for an explicitly diagnosed QA-harness infrastructure
+issue, never to skip a real product failure.
+
+`simulate_relocation_flow.py` uses scratch sqlite DBs, local Gmail/ATS fakes,
+and seeded postings. It exercises RBAC, strict visa+international-relocation
+classification, fingerprint dedupe, Telegram payloads, clarification/rejection,
+manual-only ATS, single/batch/expired approvals, Gmail cursor dedupe, English
+draft creation, the no-send invariant, and the `/relocation` browser page.
+Modes other than `live` never call OpenAI or external services. The UI section
+uses installed Chrome (`channel="chrome"`), matching `check_mobile.py`.

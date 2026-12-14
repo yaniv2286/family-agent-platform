@@ -97,6 +97,9 @@ async def test_run_now_collects_summarizes_and_sends(client, monkeypatch):
     assert data["skipped"] is False
     assert "💼 digest" in data["summary_text"]
     assert send.await_count == 1
+    assert data["summary_text"].startswith("📈 Scout Ideas - ")
+    assert "Scout Ideas" not in send.await_args.args[0]
+    assert "UTC" in send.await_args.args[0] and "סריקת:" in send.await_args.args[0]
     assert llm.await_count == 1
 
     async with SessionLocal() as db:
@@ -436,3 +439,111 @@ async def test_items_endpoint_lists_collected_items(client, monkeypatch):
 
     pending = (await client.get("/api/scout/items?pending_only=true", headers=PIN_HEADERS)).json()["items"]
     assert pending == []  # all digested after successful send
+
+
+# ---------------------------------------------------------------------------
+# Gemini research hardening: key stays out of the URL, 429 backoff + circuit
+# ---------------------------------------------------------------------------
+def _gemini_client(calls, statuses):
+    """Fake httpx.AsyncClient returning queued Gemini responses."""
+    import httpx
+
+    class _Client:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+        async def post(self, url, headers=None, json=None, params=None):
+            calls.append({"url": url, "headers": headers or {}, "params": params})
+            status = statuses.pop(0)
+            request = httpx.Request("POST", url)
+            if status == 200:
+                return httpx.Response(200, request=request, json={
+                    "candidates": [{
+                        "content": {"parts": [{"text":
+                            '{"verdict": "מומלץ", "reasoning": "מכפיל 12", "confidence": "גבוהה"}'}]},
+                        "groundingMetadata": {},
+                    }]
+                })
+            return httpx.Response(status, request=request)
+
+    return _Client()
+
+
+async def test_gemini_key_sent_via_header_not_url(monkeypatch):
+    """Regression: the API key must never sit in the request URL - httpx
+    error messages echo the URL into logs, which is how the key leaked."""
+    import httpx
+    import agents.scout_ideas_agent as scout
+
+    monkeypatch.setenv("GEMINI_API_KEY", "secret-key-123")
+    calls = []
+    monkeypatch.setattr(
+        scout.httpx, "AsyncClient",
+        lambda timeout: _gemini_client(calls, [200]))
+    monkeypatch.setattr(scout.asyncio, "sleep", AsyncMock())
+
+    res = await scout._research_candidate(
+        {"asset": "NVDA", "direction": "long", "reason": "x"})
+    assert res and res["verdict"] == "מומלץ"
+    assert calls[0]["headers"].get("x-goog-api-key") == "secret-key-123"
+    assert "secret-key-123" not in calls[0]["url"]
+    assert calls[0]["params"] is None
+
+
+async def test_gemini_429_retries_then_marks_quota_dead(monkeypatch):
+    """A persistent 429 must not turn into N tracebacks: retry with backoff,
+    then mark the shared quota flag so remaining candidates skip."""
+    import agents.scout_ideas_agent as scout
+
+    monkeypatch.setenv("GEMINI_API_KEY", "secret-key-123")
+    calls = []
+    monkeypatch.setattr(
+        scout.httpx, "AsyncClient",
+        lambda timeout: _gemini_client(calls, [429, 429, 429]))
+    sleep = AsyncMock()
+    monkeypatch.setattr(scout.asyncio, "sleep", sleep)
+
+    quota = {"dead": False}
+    res = await scout._research_candidate(
+        {"asset": "NVDA", "direction": "long", "reason": "x"}, quota)
+    assert res is None
+    assert quota["dead"] is True
+    assert len(calls) == 3
+    assert sleep.await_count == 2
+
+
+async def test_gemini_429_recovers_with_backoff(monkeypatch):
+    """A transient per-minute 429 should succeed on retry."""
+    import agents.scout_ideas_agent as scout
+
+    monkeypatch.setenv("GEMINI_API_KEY", "secret-key-123")
+    calls = []
+    monkeypatch.setattr(
+        scout.httpx, "AsyncClient",
+        lambda timeout: _gemini_client(calls, [429, 200]))
+    monkeypatch.setattr(scout.asyncio, "sleep", AsyncMock())
+
+    quota = {"dead": False}
+    res = await scout._research_candidate(
+        {"asset": "NVDA", "direction": "long", "reason": "x"}, quota)
+    assert res and res["verdict"] == "מומלץ"
+    assert quota["dead"] is False
+    assert len(calls) == 2
+
+
+async def test_dead_quota_short_circuits_without_http(monkeypatch):
+    import agents.scout_ideas_agent as scout
+
+    monkeypatch.setenv("GEMINI_API_KEY", "secret-key-123")
+    calls = []
+    monkeypatch.setattr(
+        scout.httpx, "AsyncClient",
+        lambda timeout: _gemini_client(calls, [200]))
+
+    res = await scout._research_candidate(
+        {"asset": "NVDA"}, {"dead": True})
+    assert res is None
+    assert calls == []

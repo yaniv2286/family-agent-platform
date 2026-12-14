@@ -1,67 +1,80 @@
-import json
-import os
+"""Deploy-manager tests: each unit deploys itself; koko is the safe default."""
 import re
-from pathlib import Path
 import subprocess
 import sys
+from pathlib import Path
 
-import pytest
+REPO = Path(__file__).resolve().parents[1]
+MANAGER = REPO / "scripts" / "deploy_manager.py"
 
 
-@pytest.mark.skipif(sys.platform != "win32", reason="Exercises the Windows batch entrypoint")
-@pytest.mark.parametrize("neural_flag", ["0", "1", None])
-def test_deploy_target_keeps_koko_gates_and_skips_unrequested_trading(tmp_path, neural_flag):
-    project = tmp_path / "project"
-    project.mkdir()
-    source = Path(__file__).resolve().parents[1] / "deploy.bat"
-    deploy = project / "deploy.bat"
-    batch = re.sub(r"(?m)^(\s*)(python|docker|ssh|scp|ping)(?=\s)", r"\1call \2", source.read_text(encoding="utf-8"))
-    deploy.write_text(batch, encoding="utf-8")
-    (project / ".env").write_text("", encoding="utf-8")
-    key = tmp_path / "dummy-key"
-    key.write_text("test fixture, not an SSH credential", encoding="utf-8")
-    log = tmp_path / "calls.jsonl"
-    driver = tmp_path / "driver.py"
-    driver.write_text(
-        "import json, os, sys\n"
-        "from pathlib import Path\n"
-        "with Path(os.environ['DEPLOY_TEST_LOG']).open('a', encoding='utf-8') as stream:\n"
-        "    stream.write(json.dumps(sys.argv[1:]) + '\\n')\n"
-        "args = ' '.join(sys.argv[2:])\n"
-        "if 'hash_tree.py' in args or (sys.argv[1] == 'ssh' and '.deploy_hash' in args):\n"
-        "    print('matching-test-hash')\n",
-        encoding="utf-8",
-    )
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    for command in ("python", "docker", "ssh", "scp", "ping"):
-        (bin_dir / f"{command}.cmd").write_text(
-            f'@"{sys.executable}" "{driver}" {command} %*\n', encoding="utf-8"
-        )
+def _run_plan(*argv, env_extra=None):
+    import os
     env = os.environ.copy()
-    env.update({
-        "PATH": str(bin_dir) + os.pathsep + env["PATH"],
-        "DEPLOY_TEST_LOG": str(log), "SSH_KEY_PATH": str(key),
-        "DEPLOY_VOLATILITYHUNTER": "0", "TEMP": str(tmp_path),
-    })
-    if neural_flag is None:
-        env.pop("DEPLOY_NEURALTRADER", None)
-    else:
-        env["DEPLOY_NEURALTRADER"] = neural_flag
+    env.update(env_extra or {})
     result = subprocess.run(
-        [env.get("COMSPEC", "cmd.exe"), "/d", "/c", str(deploy)],
-        cwd=project, env=env, input="", capture_output=True, text=True, timeout=60,
-    )
+        [sys.executable, str(MANAGER), *argv, "--dry-run"],
+        cwd=REPO, env=env, capture_output=True, text=True, timeout=60)
+    return result
+
+
+def test_default_deploys_koko_only_never_trading():
+    """Regression: a bare `deploy.bat` must not rebuild/restart NeuralTrader.
+    The 2026-12 incident: NT went to prod with uncommitted local changes."""
+    result = _run_plan()
     assert result.returncode == 0, result.stdout + result.stderr
-    calls = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
-    assert any(c[0] == "python" and c[1:3] == ["-m", "pytest"] for c in calls)
-    assert any(c[0] == "python" and any(a.endswith("startup_validator.py") for a in c) for c in calls)
-    assert any(c[0] == "docker" and "config" in c for c in calls)
-    assert any(c[0] == "python" and any(a.endswith("create_deploy_archive.py") for a in c) for c in calls)
-    assert any(c[0] == "ssh" and "docker compose up -d --build" in c[-1] for c in calls)
-    assert not any("neuraltrader-deploy.tar.gz" in " ".join(c) for c in calls)
-    assert not any("-p neuraltrader down" in " ".join(c) for c in calls)
-    assert any("hash_tree.py" in " ".join(c) for c in calls) is (neural_flag != "0")
-    if neural_flag == "0":
-        assert "NeuralTrader deployment explicitly disabled" in result.stdout
-        assert not any(".deploy_hash" in " ".join(c) for c in calls)
+    out = result.stdout
+    assert "koko" in out
+    # No NeuralTrader archive, repo path, compose project, or remote dir.
+    assert "neuraltrader-deploy.tar.gz" not in out
+    assert "volatilityhunter-deploy.tar.gz" not in out
+    assert "-p neuraltrader" not in out
+    assert "D:\\GitHub\\NeuralTrader" not in out
+
+
+def test_koko_gates_all_present_in_plan():
+    result = _run_plan("--unit", "koko")
+    out = result.stdout
+    assert "pytest" in out
+    assert "qa_manager.py" in out and "--agent" in out and "mock" in out
+    assert "startup_validator.py" in out
+    assert "compose" in out and "config" in out
+    assert "create_deploy_archive.py" in out
+    assert "/root/koko/.env" in out
+    assert "docker compose" in out and "up -d --build" in out
+
+
+def test_qa_gate_skippable_via_env():
+    result = _run_plan("--unit", "koko", env_extra={"DEPLOY_QA_MOCK": "0"})
+    assert result.returncode == 0
+    assert "qa_manager.py --agent" not in result.stdout
+
+
+def test_each_unit_deploys_itself():
+    result = _run_plan("--unit", "all")
+    out = result.stdout
+    assert result.returncode == 0
+    for unit in ("koko", "neuraltrader", "volatilityhunter"):
+        assert f"=== {unit}" in out
+        assert f"/root/{unit}/.env" in out
+        assert f"{unit}-deploy.tar.gz" in out
+        assert f"-p {unit}" in out
+
+
+def test_neuraltrader_unit_has_hash_skip_and_down_first():
+    from scripts.deploy.units import build_units
+    units = build_units()
+    assert units["neuraltrader"].hash_skip is True
+    assert units["neuraltrader"].remote_down_first is True
+    assert units["koko"].hash_skip is False
+    # Koko keeps its gates; trading units never run the koko pytest gate.
+    nt_gates = " ".join(" ".join(s.argv) for s in units["neuraltrader"].gates)
+    assert "pytest" not in nt_gates
+    assert "qa_manager" not in nt_gates
+
+
+def test_list_shows_all_units():
+    result = _run_plan("--list")
+    assert result.returncode == 0
+    for unit in ("koko", "neuraltrader", "volatilityhunter"):
+        assert unit in result.stdout

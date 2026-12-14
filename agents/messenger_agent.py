@@ -19,6 +19,7 @@ from sqlalchemy import select
 
 from agent_mesh import agent_mesh
 from database import SessionLocal, User, add_parent_feedback
+from telegram_delivery import send_telegram_message
 
 router = APIRouter(prefix="/api/messenger", tags=["Messenger"])
 
@@ -52,40 +53,6 @@ def _detect_feedback_subject(text: str) -> Optional[str]:
     return None
 
 
-async def send_telegram_message(text: str, reply_markup: Optional[dict] = None) -> bool:
-    """Send a message via Telegram Bot API.
-
-    Returns True on success, False otherwise (never raises, so a Telegram
-    outage doesn't crash the caller). `reply_markup` optionally carries an
-    inline_keyboard payload for tappable buttons.
-    """
-    bot_token = os.getenv("TELEGRAM_BOT_TOKEN")
-    chat_id = os.getenv("TELEGRAM_CHAT_ID")
-
-    if not bot_token or bot_token == "your_telegram_bot_token_here" or not chat_id:
-        logger.warning(
-            "TELEGRAM_BOT_TOKEN and/or TELEGRAM_CHAT_ID not configured; "
-            "skipping Telegram send."
-        )
-        return False
-
-    deployment_label = os.getenv("DEPLOYMENT_LABEL", "LOCAL").strip().upper() or "LOCAL"
-    labeled_text = f"[{deployment_label}]\n{text}"
-    url = f"https://api.telegram.org/bot{bot_token}/sendMessage"
-    body = {"chat_id": chat_id, "text": labeled_text}
-    if reply_markup:
-        body["reply_markup"] = reply_markup
-    try:
-        async with httpx.AsyncClient(timeout=15.0) as client:
-            response = await client.post(url, json=body)
-            response.raise_for_status()
-        logger.info("Message sent to Telegram successfully")
-        return True
-    except Exception:
-        logger.exception("Failed to send message to Telegram")
-        return False
-
-
 async def answer_telegram_callback(callback_query_id: str, text: str = "") -> None:
     """Dismiss the tap spinner on an inline-keyboard button."""
     bot_token = os.getenv("TELEGRAM_BOT_TOKEN")
@@ -104,7 +71,11 @@ async def handle_send_message(event, payload):
     channel = payload.get("channel", "telegram")
     text = payload.get("text", "")
     if channel == "telegram":
-        success = await send_telegram_message(text)
+        success = await send_telegram_message(
+            text,
+            reply_markup=payload.get("reply_markup"),
+            source_agent=getattr(event, "source_agent", None) or "messenger",
+        )
         return {"channel": channel, "sent": success}
     return {"channel": channel, "sent": False, "error": "channel not configured"}
 
@@ -149,6 +120,20 @@ async def check_telegram_feedback(updates):
                         )
                     except Exception:
                         logger.exception("Scout button dispatch failed", data=data)
+                elif str(cb_msg.get("chat", {}).get("id")) == str(chat_id) and data.startswith("r:"):
+                    await answer_telegram_callback(callback.get("id", ""), "🇺🇸 מעבד…")
+                    try:
+                        await agent_mesh.ask(
+                            to_agent="us_relocation_agent",
+                            intent="relocation.telegram",
+                            user_id=0,
+                            child_id=0,
+                            source_agent="messenger",
+                            payload={"text": data[2:]},
+                            timeout=60.0,
+                        )
+                    except Exception:
+                        logger.exception("Relocation button dispatch failed", data=data)
                 new_offset = max(new_offset, update.get("update_id", new_offset))
                 continue
 
@@ -178,6 +163,21 @@ async def check_telegram_feedback(updates):
                     )
                 except Exception:
                     logger.exception("Scout command dispatch failed", text=text[:60])
+                new_offset = max(new_offset, update.get("update_id", new_offset))
+                continue
+            if text.lower().startswith("/reloc"):
+                try:
+                    await agent_mesh.ask(
+                        to_agent="us_relocation_agent",
+                        intent="relocation.telegram",
+                        user_id=0,
+                        child_id=0,
+                        source_agent="messenger",
+                        payload={"text": text},
+                        timeout=60.0,
+                    )
+                except Exception:
+                    logger.exception("Relocation command dispatch failed", text=text[:60])
                 new_offset = max(new_offset, update.get("update_id", new_offset))
                 continue
 
@@ -215,7 +215,8 @@ async def check_telegram_feedback(updates):
             )
             targets_text = "\n".join(f"• {target}" for target in stored_targets)
             await send_telegram_message(
-                f"✅ ההנחיות התקבלו ונשמרו בזיכרון המתמשך:\n{targets_text}"
+                f"✅ ההנחיות התקבלו ונשמרו בזיכרון המתמשך:\n{targets_text}",
+                source_agent="parent_feedback",
             )
 
             new_offset = max(new_offset, update.get("update_id", new_offset))

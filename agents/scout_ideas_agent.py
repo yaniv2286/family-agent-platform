@@ -34,6 +34,7 @@ from sqlalchemy import func, select, update
 
 from agent_mesh import agent_mesh
 from database import SessionLocal, ScheduledReport, ScoutItem, ScoutSourceState
+from telegram_delivery import send_telegram_message
 
 router = APIRouter(prefix="/api/scout", tags=["Scout"])
 
@@ -488,14 +489,19 @@ async def _extract_candidates(items: List[dict]) -> List[dict]:
     return candidates
 
 
-async def _research_candidate(candidate: dict) -> Optional[dict]:
+async def _research_candidate(candidate: dict, quota_state: Optional[dict] = None) -> Optional[dict]:
     """Gemini + Google Search grounding: deep research on one candidate.
 
     Returns {"verdict", "reasoning", "sources"} or None when Gemini is not
     configured / fails (caller then falls back to the plain digest).
+
+    The API key travels in the x-goog-api-key header, never the URL, so
+    httpx errors can't leak it into logs. A 429 is retried with backoff;
+    a still-failing 429 marks quota_state["dead"] so the caller stops
+    hammering an exhausted quota for the rest of this run.
     """
     api_key = os.getenv("GEMINI_API_KEY")
-    if not api_key:
+    if not api_key or (quota_state or {}).get("dead"):
         return None
     model = os.getenv("SCOUT_GEMINI_MODEL", "gemini-2.5-flash")
 
@@ -527,7 +533,22 @@ async def _research_candidate(candidate: dict) -> Optional[dict]:
     }
     try:
         async with httpx.AsyncClient(timeout=90.0) as client:
-            resp = await client.post(url, params={"key": api_key}, json=payload)
+            resp = None
+            for attempt in range(3):
+                resp = await client.post(
+                    url, headers={"x-goog-api-key": api_key}, json=payload)
+                if resp.status_code != 429:
+                    break
+                if attempt == 2:
+                    if quota_state is not None:
+                        quota_state["dead"] = True
+                    break
+                retry_after = resp.headers.get("retry-after")
+                delay = min(float(retry_after), 60.0) if retry_after else 15.0 * (attempt + 1)
+                logger.warning("Gemini research rate-limited; backing off",
+                               attempt=attempt + 1, delay=delay,
+                               asset=candidate.get("asset"))
+                await asyncio.sleep(delay)
             resp.raise_for_status()
         data = resp.json()
         parts = data["candidates"][0]["content"]["parts"]
@@ -632,21 +653,32 @@ async def _researched_summarize(items: List[dict]) -> Optional[List[str]]:
     """
     if not os.getenv("GEMINI_API_KEY"):
         return None
-    max_ideas = int(os.getenv("SCOUT_RESEARCH_MAX_IDEAS", "15"))
+    max_ideas = int(os.getenv("SCOUT_RESEARCH_MAX_IDEAS", "8"))
 
     candidates = await _extract_candidates(items)
     if not candidates:
         return None
 
     # Research calls run concurrently (bounded) - sequential Gemini calls at
-    # ~20s each would turn a 15-idea digest into a five-minute wait.
-    sem = asyncio.Semaphore(4)
+    # ~20s each would turn a digest into a multi-minute wait. Concurrency
+    # stays low and starts are staggered: the free tier's per-minute quota
+    # 429s on a burst, which wastes the whole run. quota_state["dead"]
+    # short-circuits remaining candidates once the quota is clearly gone.
+    sem = asyncio.Semaphore(2)
+    quota_state: Dict[str, bool] = {"dead": False}
 
-    async def _one(cand: dict) -> None:
+    async def _one(idx: int, cand: dict) -> None:
         async with sem:
-            cand["research"] = await _research_candidate(cand)
+            if quota_state["dead"]:
+                cand["research"] = None
+                return
+            await asyncio.sleep(idx * 1.5)
+            if quota_state["dead"]:
+                cand["research"] = None
+                return
+            cand["research"] = await _research_candidate(cand, quota_state)
 
-    await asyncio.gather(*(_one(c) for c in candidates[:max_ideas]))
+    await asyncio.gather(*(_one(i, c) for i, c in enumerate(candidates[:max_ideas])))
 
     return _build_research_digest(candidates, max_ideas)
 
@@ -763,8 +795,8 @@ async def run_scout_digest(channels: Optional[List[str]] = None) -> dict:
             scope_note = ", ".join(names) + (
                 f" ועוד {len(channels) - 4}" if len(channels) > 4 else ""
             )
-        header = f"📈 Scout Ideas - {stamp} UTC\n🔎 סריקת: {scope_note}\n"
-        digest_text = header + "\n".join(summary_chunks)
+        header = f"{stamp} UTC\n🔎 סריקת: {scope_note}\n"
+        digest_text = "📈 Scout Ideas - " + header + "\n".join(summary_chunks)
         sent = True
         for idx, chunk in enumerate(summary_chunks):
             msg = header + chunk if idx == 0 else chunk
@@ -867,8 +899,7 @@ def parse_scout_command(text: str) -> Tuple[str, Optional[List[str]]]:
 
 async def _bot_reply(text: str, reply_markup: Optional[dict] = None) -> None:
     """Reply into the family Telegram chat via the messenger bot token."""
-    from agents.messenger_agent import send_telegram_message  # avoid circulars
-    await send_telegram_message(text, reply_markup=reply_markup)
+    await send_telegram_message(text, reply_markup=reply_markup, source_agent="scout_ideas")
 
 
 def _channel_keyboard(channels: List[str], titles: Dict[str, str]) -> dict:

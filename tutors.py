@@ -2573,7 +2573,7 @@ def _is_stop_request(text: str) -> bool:
     return bool(_STOP_REQUEST_RE.search(text or ""))
 
 
-_TASK_IMPERATIVE_RE = re.compile(r"(תנס|תגיד|אמור|בוא|תחזור|ענה|כתוב|נסה|חשב|כמה)|\b(?:השלם|השלימי|השלימו)\b[^\n]*_{2,}")
+_TASK_IMPERATIVE_RE = re.compile(r"(?<![א-ת])(?:תנס[הי]?|תגידי?|אמור|אמרי|בואי?|תחזור|תחזירי|חזור|חזרי|ענה|עני|כתוב|כתבי|ספרי|נס[הי]|חשבי?|כמה|תרגלי|דמייני|ציירי|בחרי|קראי)(?![א-ת])|\b(?:השלם|השלימי|השלימו)\b[^\n]*_{2,}")
 
 
 def _reply_lacks_task(text: str) -> bool:

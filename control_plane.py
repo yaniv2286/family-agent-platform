@@ -46,6 +46,7 @@ _LOG_AGENT_NAMES = {
     "agents.data_agent": {"data"},
     "agents.nutrition_agent": {"nutrition"},
     "nutrition_agent": {"nutrition"},
+    "agents.us_relocation": {"us_relocation_agent"},
     "memory_manager": {"data"},
     "memory_layer": {"data"},
 }
@@ -59,6 +60,7 @@ _LOG_AGENT_TERMS = {
     "orchestrator": ("orchestrator:", "scheduler:", "/api/orchestrator/"),
     "messenger": ("messenger_agent", "/api/messenger/"),
     "data": ("data_agent", "memory_layer:", "memory_manager:"),
+    "us_relocation_agent": ("us_relocation", "/api/relocation/"),
 }
 
 
@@ -82,6 +84,8 @@ def capture_agent_log(message):
         agents.add("fitness")
     elif path.startswith("/api/orchestrator"):
         agents.add("orchestrator")
+    elif path.startswith("/api/relocation"):
+        agents.add("us_relocation_agent")
     _AGENT_LOGS.append({
         "timestamp": record["time"].isoformat(),
         "level": record["level"].name,

@@ -86,6 +86,10 @@ from agents.nutrition_coach_agent import router as meal_coach_router
 from agents.meal_assistant import router as meal_assistant_router
 from agents.scout_ideas_agent import router as scout_router
 from agents.land_acquisitions import router as land_router
+from agents.us_relocation import router as relocation_router
+from agents.domain_manager_agent import router as managers_router
+from agents.qa_agent import router as qa_router
+from agents.info_hub_agent import router as info_hub_router
 from nutrition_db import init_nutrition_db
 from rbac import resolve_role, Role
 from english_curriculum import (
@@ -225,6 +229,10 @@ for _router in (
     meal_coach_router,
     scout_router,
     land_router,
+    relocation_router,
+    managers_router,
+    qa_router,
+    info_hub_router,
 ):
     app.include_router(_router)
 
@@ -395,6 +403,12 @@ async def serve_dashboard():
 async def serve_land():
     """Standalone Land Acquisitions workspace (parent/admin data)."""
     return FileResponse("static/land.html")
+
+
+@app.get("/relocation")
+async def serve_relocation():
+    """Standalone Relocate USA workspace (parent/admin data)."""
+    return FileResponse("static/relocation.html")
 
 
 @app.get("/health")

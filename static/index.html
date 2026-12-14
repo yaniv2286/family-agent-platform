@@ -2072,6 +2072,7 @@
                 <div class="subject-card" data-admin-agent="fitness"><div class="icon">💪</div><h3>סוכן כושר</h3><p>תוכניות אימון, הרגלים ומעקב התקדמות</p></div>
                 <div class="subject-card" data-admin-agent="neuraltrader"><div class="icon">📈</div><h3>NeuralTrader</h3><p>ביצועי תיק, החלטות AI וניהול סיכונים</p></div>
                 <div class="subject-card" data-admin-agent="land"><div class="icon">🏞️</div><h3>סוכן קרקעות</h3><p>סינון חלקות, סריקת מחוזות פלורידה וסנכרון ל-Google Sheets</p></div>
+                <div class="subject-card" data-admin-agent="relocation"><div class="icon">🇺🇸</div><h3>Relocate USA</h3><p>משרות בארה״ב, אישור הגשה ומעקב Gmail</p></div>
                 <div class="subject-card" data-admin-agent="logs"><div class="icon">📋</div><h3>לוגים וניטור</h3><p>יומן פעילות חי של כל הסוכנים</p></div>
             </div>
         </div>
@@ -9266,6 +9267,7 @@
             else if (adminAgent === 'neuraltrader') showScreen('trader');
             else if (adminAgent === 'logs') showScreen('agent-logs');
             else if (adminAgent === 'land') window.location.href = '/land';
+            else if (adminAgent === 'relocation') window.location.href = '/relocation';
         });
         document.getElementById('agent-log-tabs').addEventListener('click', event => {
             const button = event.target.closest('[data-log-agent]');

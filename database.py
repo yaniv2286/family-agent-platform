@@ -365,6 +365,15 @@ class RegisteredAgent(Base):
     router_attr = Column(String, nullable=True, default="router")
     is_builtin = Column(Integer, nullable=False, default=0)
     config_json = Column(Text, nullable=False, default="{}")
+    # Organization chart: which domain this agent belongs to, who manages it,
+    # which deploy unit owns its lifecycle, and how critical it is to the
+    # family-facing product. Managers are agents whose manager_agent_id has
+    # children pointing at them.
+    domain = Column(String, nullable=True)
+    manager_agent_id = Column(String, nullable=True)
+    deploy_unit = Column(String, nullable=False, default="koko")
+    criticality = Column(String, nullable=False, default="internal")
+    display_name = Column(String, nullable=True)
 
 
 class AgentCapability(Base):
@@ -429,6 +438,114 @@ class AgentTelemetryCache(Base):
     expires_at = Column(DateTime, nullable=True)
 
 
+class USRelocationJob(Base):
+    __tablename__ = "us_relocation_jobs"
+
+    id = Column(Integer, primary_key=True, index=True)
+    fingerprint = Column(String, nullable=False, unique=True, index=True)
+    source = Column(String, nullable=False, index=True)
+    external_id = Column(String, nullable=True)
+    track = Column(String, nullable=False, default="external", index=True)
+    title = Column(String, nullable=False)
+    company = Column(String, nullable=False, index=True)
+    location = Column(String, nullable=True)
+    url = Column(String, nullable=True)
+    description = Column(Text, nullable=False, default="")
+    status = Column(String, nullable=False, default="new", index=True)
+    visa_status = Column(String, nullable=False, default="unclear")
+    relocation_status = Column(String, nullable=False, default="unclear")
+    seniority_status = Column(String, nullable=False, default="unclear")
+    location_bucket = Column(String, nullable=False, default="unknown")
+    salary_min = Column(Float, nullable=True)
+    salary_max = Column(Float, nullable=True)
+    salary_answer = Column(Integer, nullable=False, default=250000)
+    apply_supported = Column(Integer, nullable=False, default=0)
+    apply_block_reason = Column(Text, nullable=True)
+    evidence_json = Column(Text, nullable=False, default="{}")
+    rejection_reasons_json = Column(Text, nullable=False, default="[]")
+    clarification_reasons_json = Column(Text, nullable=False, default="[]")
+    posted_at = Column(DateTime, nullable=True)
+    first_seen_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    last_seen_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    notified_at = Column(DateTime, nullable=True)
+    approved_at = Column(DateTime, nullable=True)
+    submitted_at = Column(DateTime, nullable=True)
+    confirmation_text = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+
+class USRelocationApprovalBatch(Base):
+    __tablename__ = "us_relocation_approval_batches"
+
+    id = Column(Integer, primary_key=True, index=True)
+    token = Column(String, nullable=False, unique=True, index=True)
+    job_ids_json = Column(Text, nullable=False, default="[]")
+    status = Column(String, nullable=False, default="pending", index=True)
+    source_channel = Column(String, nullable=False, default="api")
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    confirmed_at = Column(DateTime, nullable=True)
+    expires_at = Column(DateTime, nullable=True)
+
+
+class USRelocationApplication(Base):
+    __tablename__ = "us_relocation_applications"
+
+    id = Column(Integer, primary_key=True, index=True)
+    job_id = Column(Integer, ForeignKey("us_relocation_jobs.id"), nullable=False, unique=True, index=True)
+    batch_id = Column(Integer, ForeignKey("us_relocation_approval_batches.id"), nullable=True, index=True)
+    approval_mode = Column(String, nullable=False, default="single")
+    status = Column(String, nullable=False, default="pending_approval", index=True)
+    form_snapshot_json = Column(Text, nullable=False, default="{}")
+    confirmation_text = Column(Text, nullable=True)
+    error = Column(Text, nullable=True)
+    attempt_count = Column(Integer, nullable=False, default=0)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    approved_at = Column(DateTime, nullable=True)
+    submitted_at = Column(DateTime, nullable=True)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+
+class USRelocationEmailEvent(Base):
+    __tablename__ = "us_relocation_email_events"
+
+    id = Column(Integer, primary_key=True, index=True)
+    gmail_message_id = Column(String, nullable=False, unique=True, index=True)
+    thread_id = Column(String, nullable=True, index=True)
+    sender = Column(String, nullable=True)
+    subject = Column(String, nullable=True)
+    snippet = Column(Text, nullable=False, default="")
+    received_at = Column(DateTime, nullable=True, index=True)
+    category = Column(String, nullable=False, default="other", index=True)
+    related_job_id = Column(Integer, ForeignKey("us_relocation_jobs.id"), nullable=True, index=True)
+    summary = Column(Text, nullable=True)
+    draft_subject = Column(String, nullable=True)
+    draft_body = Column(Text, nullable=True)
+    gmail_draft_id = Column(String, nullable=True)
+    status = Column(String, nullable=False, default="new", index=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+class USRelocationSourceState(Base):
+    __tablename__ = "us_relocation_source_state"
+
+    source = Column(String, primary_key=True)
+    last_seen_id = Column(String, nullable=True)
+    last_run_at = Column(DateTime, nullable=True)
+    detail_json = Column(Text, nullable=False, default="{}")
+
+
+class USRelocationRun(Base):
+    __tablename__ = "us_relocation_runs"
+
+    id = Column(Integer, primary_key=True, index=True)
+    run_type = Column(String, nullable=False, index=True)
+    status = Column(String, nullable=False, default="running", index=True)
+    stats_json = Column(Text, nullable=False, default="{}")
+    error = Column(Text, nullable=True)
+    started_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    finished_at = Column(DateTime, nullable=True)
+
 class ScoutItem(Base):
     __tablename__ = "scout_items"
 
@@ -469,6 +586,11 @@ BUILTIN_AGENTS = [
         "router_attr": None,
         "remote_url": None,
         "secret_env": None,
+        "domain": "tutoring",
+        "manager_agent_id": "tutoring_manager",
+        "deploy_unit": "koko",
+        "criticality": "family",
+        "display_name": "Koko Math",
     },
     {
         "agent_id": "koko_english",
@@ -481,6 +603,11 @@ BUILTIN_AGENTS = [
         "router_attr": None,
         "remote_url": None,
         "secret_env": None,
+        "domain": "tutoring",
+        "manager_agent_id": "tutoring_manager",
+        "deploy_unit": "koko",
+        "criticality": "family",
+        "display_name": "Koko English",
     },
     {
         "agent_id": "fitness",
@@ -493,6 +620,11 @@ BUILTIN_AGENTS = [
         "router_attr": "router",
         "remote_url": None,
         "secret_env": None,
+        "domain": "wellness",
+        "manager_agent_id": "wellness_manager",
+        "deploy_unit": "koko",
+        "criticality": "family",
+        "display_name": "Flex",
     },
     {
         "agent_id": "nutrition",
@@ -505,6 +637,11 @@ BUILTIN_AGENTS = [
         "router_attr": "router",
         "remote_url": None,
         "secret_env": None,
+        "domain": "wellness",
+        "manager_agent_id": "wellness_manager",
+        "deploy_unit": "koko",
+        "criticality": "family",
+        "display_name": "Nourish",
     },
     {
         "agent_id": "meal_coach",
@@ -517,6 +654,11 @@ BUILTIN_AGENTS = [
         "router_attr": "router",
         "remote_url": None,
         "secret_env": None,
+        "domain": "wellness",
+        "manager_agent_id": "wellness_manager",
+        "deploy_unit": "koko",
+        "criticality": "family",
+        "display_name": "Chef",
     },
     {
         "agent_id": "orchestrator",
@@ -529,6 +671,11 @@ BUILTIN_AGENTS = [
         "router_attr": "router",
         "remote_url": None,
         "secret_env": None,
+        "domain": "platform",
+        "manager_agent_id": None,
+        "deploy_unit": "koko",
+        "criticality": "internal",
+        "display_name": "Marshal",
     },
     {
         "agent_id": "messenger",
@@ -541,6 +688,11 @@ BUILTIN_AGENTS = [
         "router_attr": "router",
         "remote_url": None,
         "secret_env": None,
+        "domain": "platform",
+        "manager_agent_id": "orchestrator",
+        "deploy_unit": "koko",
+        "criticality": "family",
+        "display_name": "Courier",
     },
     {
         "agent_id": "data",
@@ -553,6 +705,11 @@ BUILTIN_AGENTS = [
         "router_attr": "router",
         "remote_url": None,
         "secret_env": None,
+        "domain": "platform",
+        "manager_agent_id": "info_hub",
+        "deploy_unit": "koko",
+        "criticality": "internal",
+        "display_name": "Archivist",
     },
     {
         "agent_id": "scout_ideas",
@@ -565,6 +722,11 @@ BUILTIN_AGENTS = [
         "router_attr": "router",
         "remote_url": None,
         "secret_env": None,
+        "domain": "operations",
+        "manager_agent_id": "ops_manager",
+        "deploy_unit": "koko",
+        "criticality": "internal",
+        "display_name": "Scout",
     },
     {
         "agent_id": "land_acquisitions",
@@ -577,6 +739,28 @@ BUILTIN_AGENTS = [
         "router_attr": "router",
         "remote_url": None,
         "secret_env": None,
+        "domain": "operations",
+        "manager_agent_id": "ops_manager",
+        "deploy_unit": "koko",
+        "criticality": "internal",
+        "display_name": "Lander",
+    },
+    {
+        "agent_id": "us_relocation_agent",
+        "name": "Relocate USA",
+        "description": "US relocation job search: visa sponsorship + international relocation filtering, Gmail tracking, approvals, and ATS submission workflow.",
+        "kind": "platform",
+        "capabilities": ["scan", "track", "draft", "apply"],
+        "is_builtin": 1,
+        "module_path": "agents.us_relocation",
+        "router_attr": "router",
+        "remote_url": None,
+        "secret_env": None,
+        "domain": "operations",
+        "manager_agent_id": "ops_manager",
+        "deploy_unit": "koko",
+        "criticality": "internal",
+        "display_name": "Visa",
     },
     {
         "agent_id": "neuraltrader",
@@ -589,6 +773,11 @@ BUILTIN_AGENTS = [
         "router_attr": None,
         "remote_url": None,
         "secret_env": None,
+        "domain": "trading",
+        "manager_agent_id": "trading_manager",
+        "deploy_unit": "neuraltrader",
+        "criticality": "internal",
+        "display_name": "Neuro",
     },
     {
         "agent_id": "volatilityhunter",
@@ -601,6 +790,187 @@ BUILTIN_AGENTS = [
         "router_attr": None,
         "remote_url": None,
         "secret_env": None,
+        "domain": "trading",
+        "manager_agent_id": "trading_manager",
+        "deploy_unit": "volatilityhunter",
+        "criticality": "internal",
+        "display_name": "Hunter",
+    },
+    # ------------------------------------------------------------------
+    # Organisation layer: domain managers, QA agents, and the info hub.
+    # Managers share agents/domain_manager_agent.py; QA agents share
+    # agents/qa_agent.py; the hub is agents/info_hub_agent.py. Their
+    # routers are wired directly in main.py, so module_path stays None.
+    # ------------------------------------------------------------------
+    {
+        "agent_id": "tutoring_manager",
+        "name": "Tutoring Manager",
+        "description": "Domain manager for the Koko learning agents (math, English, study materials).",
+        "kind": "manager",
+        "capabilities": ["delegate", "health_report", "run_qa"],
+        "is_builtin": 1,
+        "module_path": None,
+        "router_attr": None,
+        "remote_url": None,
+        "secret_env": None,
+        "domain": "tutoring",
+        "manager_agent_id": "orchestrator",
+        "deploy_unit": "koko",
+        "criticality": "internal",
+        "display_name": "Dean",
+    },
+    {
+        "agent_id": "wellness_manager",
+        "name": "Wellness Manager",
+        "description": "Domain manager for meal coach, nutrition, and fitness agents.",
+        "kind": "manager",
+        "capabilities": ["delegate", "health_report", "run_qa"],
+        "is_builtin": 1,
+        "module_path": None,
+        "router_attr": None,
+        "remote_url": None,
+        "secret_env": None,
+        "domain": "wellness",
+        "manager_agent_id": "orchestrator",
+        "deploy_unit": "koko",
+        "criticality": "internal",
+        "display_name": "Vita",
+    },
+    {
+        "agent_id": "trading_manager",
+        "name": "Trading Manager",
+        "description": "Domain manager for the remote trading agents (NeuralTrader, VolatilityHunter).",
+        "kind": "manager",
+        "capabilities": ["delegate", "health_report", "run_qa"],
+        "is_builtin": 1,
+        "module_path": None,
+        "router_attr": None,
+        "remote_url": None,
+        "secret_env": None,
+        "domain": "trading",
+        "manager_agent_id": "orchestrator",
+        "deploy_unit": "koko",
+        "criticality": "internal",
+        "display_name": "Broker",
+    },
+    {
+        "agent_id": "ops_manager",
+        "name": "Operations Manager",
+        "description": "Domain manager for scout, land acquisitions, and relocation agents.",
+        "kind": "manager",
+        "capabilities": ["delegate", "health_report", "run_qa"],
+        "is_builtin": 1,
+        "module_path": None,
+        "router_attr": None,
+        "remote_url": None,
+        "secret_env": None,
+        "domain": "operations",
+        "manager_agent_id": "orchestrator",
+        "deploy_unit": "koko",
+        "criticality": "internal",
+        "display_name": "Pilot",
+    },
+    {
+        "agent_id": "qa_manager",
+        "name": "QA Manager",
+        "description": "Leads the QA organisation: runs the platform QA workers via scripts/qa.",
+        "kind": "qa",
+        "capabilities": ["run_qa", "qa_status"],
+        "is_builtin": 1,
+        "module_path": None,
+        "router_attr": None,
+        "remote_url": None,
+        "secret_env": None,
+        "domain": "qa",
+        "manager_agent_id": "orchestrator",
+        "deploy_unit": "koko",
+        "criticality": "internal",
+        "display_name": "Inspector",
+    },
+    {
+        "agent_id": "qa_tutoring",
+        "name": "QA Tutoring",
+        "description": "QA agent for the learning domain (Koko tutors).",
+        "kind": "qa",
+        "capabilities": ["run_qa", "qa_status"],
+        "is_builtin": 1,
+        "module_path": None,
+        "router_attr": None,
+        "remote_url": None,
+        "secret_env": None,
+        "domain": "qa",
+        "manager_agent_id": "qa_manager",
+        "deploy_unit": "koko",
+        "criticality": "internal",
+        "display_name": "QA Tutoring",
+    },
+    {
+        "agent_id": "qa_wellness",
+        "name": "QA Wellness",
+        "description": "QA agent for the wellness domain (meal coach, nutrition, fitness).",
+        "kind": "qa",
+        "capabilities": ["run_qa", "qa_status"],
+        "is_builtin": 1,
+        "module_path": None,
+        "router_attr": None,
+        "remote_url": None,
+        "secret_env": None,
+        "domain": "qa",
+        "manager_agent_id": "qa_manager",
+        "deploy_unit": "koko",
+        "criticality": "internal",
+        "display_name": "QA Wellness",
+    },
+    {
+        "agent_id": "qa_ops",
+        "name": "QA Operations",
+        "description": "QA agent for the operations domain (relocation, scout, land).",
+        "kind": "qa",
+        "capabilities": ["run_qa", "qa_status"],
+        "is_builtin": 1,
+        "module_path": None,
+        "router_attr": None,
+        "remote_url": None,
+        "secret_env": None,
+        "domain": "qa",
+        "manager_agent_id": "qa_manager",
+        "deploy_unit": "koko",
+        "criticality": "internal",
+        "display_name": "QA Ops",
+    },
+    {
+        "agent_id": "qa_trading",
+        "name": "QA Trading",
+        "description": "QA agent for the trading domain (remote stacks; no local workers yet).",
+        "kind": "qa",
+        "capabilities": ["run_qa", "qa_status"],
+        "is_builtin": 1,
+        "module_path": None,
+        "router_attr": None,
+        "remote_url": None,
+        "secret_env": None,
+        "domain": "qa",
+        "manager_agent_id": "qa_manager",
+        "deploy_unit": "koko",
+        "criticality": "internal",
+        "display_name": "QA Trading",
+    },
+    {
+        "agent_id": "info_hub",
+        "name": "Info Hub",
+        "description": "Central information router: accepts any information and routes it to the owning agent.",
+        "kind": "platform",
+        "capabilities": ["route", "ingest", "catalog"],
+        "is_builtin": 1,
+        "module_path": None,
+        "router_attr": None,
+        "remote_url": None,
+        "secret_env": None,
+        "domain": "platform",
+        "manager_agent_id": "orchestrator",
+        "deploy_unit": "koko",
+        "criticality": "internal",
+        "display_name": "Atlas",
     },
 ]
 
@@ -618,19 +988,29 @@ async def _seed_registered_agents(conn):
             "module_path": agent.get("module_path"),
             "router_attr": agent.get("router_attr"),
             "is_builtin": agent.get("is_builtin", 0),
+            "domain": agent.get("domain"),
+            "manager_agent_id": agent.get("manager_agent_id"),
+            "deploy_unit": agent.get("deploy_unit", "koko"),
+            "criticality": agent.get("criticality", "internal"),
+            "display_name": agent.get("display_name"),
         }
         await conn.execute(
             text(
                 "INSERT INTO registered_agents ("
                 "agent_id, name, description, kind, status, registered_at, "
-                "remote_url, secret_env, module_path, router_attr, is_builtin, config_json"
+                "remote_url, secret_env, module_path, router_attr, is_builtin, config_json, "
+                "domain, manager_agent_id, deploy_unit, criticality, display_name"
                 ") VALUES ("
                 ":agent_id, :name, :description, :kind, 'active', CURRENT_TIMESTAMP, "
-                ":remote_url, :secret_env, :module_path, :router_attr, :is_builtin, '{}'"
+                ":remote_url, :secret_env, :module_path, :router_attr, :is_builtin, '{}', "
+                ":domain, :manager_agent_id, :deploy_unit, :criticality, :display_name"
                 ") ON CONFLICT(agent_id) DO UPDATE SET "
                 "name=excluded.name, description=excluded.description, kind=excluded.kind, "
                 "status=excluded.status, module_path=excluded.module_path, "
-                "router_attr=excluded.router_attr, is_builtin=excluded.is_builtin"
+                "router_attr=excluded.router_attr, is_builtin=excluded.is_builtin, "
+                "domain=excluded.domain, manager_agent_id=excluded.manager_agent_id, "
+                "deploy_unit=excluded.deploy_unit, criticality=excluded.criticality, "
+                "display_name=excluded.display_name"
             ),
             params,
         )
@@ -655,6 +1035,19 @@ async def _migrate_main_schema(conn):
             await conn.execute(text("ALTER TABLE registered_agents ADD COLUMN router_attr VARCHAR DEFAULT 'router'"))
         if "is_builtin" not in agents:
             await conn.execute(text("ALTER TABLE registered_agents ADD COLUMN is_builtin INTEGER NOT NULL DEFAULT 0"))
+        if "domain" not in agents:
+            await conn.execute(text("ALTER TABLE registered_agents ADD COLUMN domain VARCHAR"))
+        if "manager_agent_id" not in agents:
+            await conn.execute(text("ALTER TABLE registered_agents ADD COLUMN manager_agent_id VARCHAR"))
+        if "deploy_unit" not in agents:
+            await conn.execute(text("ALTER TABLE registered_agents ADD COLUMN deploy_unit VARCHAR NOT NULL DEFAULT 'koko'"))
+        if "criticality" not in agents:
+            await conn.execute(text("ALTER TABLE registered_agents ADD COLUMN criticality VARCHAR NOT NULL DEFAULT 'internal'"))
+        if "display_name" not in agents:
+            if "display_name_he" in agents:
+                await conn.execute(text("ALTER TABLE registered_agents RENAME COLUMN display_name_he TO display_name"))
+            else:
+                await conn.execute(text("ALTER TABLE registered_agents ADD COLUMN display_name VARCHAR"))
     profile = await _table_columns(conn, "user_fitness_profile")
     if profile and "preferred_duration_minutes" not in profile:
         await conn.execute(text("ALTER TABLE user_fitness_profile ADD COLUMN preferred_duration_minutes INTEGER NOT NULL DEFAULT 30"))
